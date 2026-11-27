@@ -8,7 +8,9 @@ vagen/q38/configs/smoke_4b_example.yaml), loaded with OmegaConf like the 8B entr
 
 1. ``vagen.endpoint`` is set from ``--endpoint`` (recorded in the effective config);
 2. the contract (vagen.q38.contract) checks it and writes ``<run>/contract_check.json`` and
-   ``<run>/effective_config.yaml``; a failure exits with status 2 before Ray starts;
+   ``<run>/effective_config.yaml``; a failure exits with status 2 before Ray starts, and so does, with D10's
+   ``trainer.ckpt_keep_full_state`` set (off by default), a checkpoint folder that does not fit the mode
+   (vagen.q38.ckpt_callback.checkpoint_state_problem);
 3. verl's own start-up checks run as in verl.trainer.main_ppo.main (auto_set_device, validate_config);
 4. ``run_ppo(cfg, task_runner_class=Q38TaskRunner)``; with ``vagen.host_mem_log.interval_s`` set, a thread of this
    process samples the machine's memory meanwhile (vagen.q38.host_mem_log, smoke Z1's host-memory pass lines) into
@@ -233,6 +235,13 @@ def main(argv: Optional[list] = None) -> None:
         print(e, flush=True)
         sys.exit(2)
     print(contract.summary(report), flush=True)
+    # D10 (gated, off unless trainer.ckpt_keep_full_state is set): the checkpoints already on disk must fit the mode
+    from vagen.q38.ckpt_callback import checkpoint_state_problem
+
+    problem = checkpoint_state_problem(cfg)
+    if problem:
+        print(f"[q38] {problem}", flush=True)
+        sys.exit(2)
 
     # verl's own start-up checks (verl/verl/trainer/main_ppo.py:173-181)
     from verl.trainer.ppo.utils import need_critic, need_reference_policy

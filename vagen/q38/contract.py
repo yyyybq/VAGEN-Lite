@@ -58,6 +58,10 @@ AGENT_LOOP_CONFIG = "vagen/q38/configs/agent_loop_v1.yaml"
 AGENT_NAME = "gym_agent"
 CHECKPOINT_CALLBACK = "vagen.q38.ckpt_callback.VagenCheckpointCallback"
 SAVE_CONTENTS = ["model", "hf_model", "optimizer", "extra"]
+# D10 (gated, off unless trainer.ckpt_keep_full_state is set; q38/tmp_tests/k_item7/d10/D10_DIFF.md): "none" saves the
+# HF export only and never resumes, "latest" keeps SAVE_CONTENTS (vagen/q38/ckpt_callback.py, docstring item 4)
+KEEP_FULL_STATE = ("latest", "none")
+SAVE_CONTENTS_HF_ONLY = ["hf_model"]
 # P1 decision 4 (docs/q38/VERL_PATCHES.md P1): the HF export in bf16 with the GDN A_log in fp32, for the model types
 # checked on readings (runs/q38-bf16check, PASS_IDENTICAL on the 27B); the start model's config.json model_type
 # decides (data_gen/interiorgs_v10/training_prep.py Q38_HF_EXPORT_TYPES writes the keys for the same types)
@@ -245,6 +249,21 @@ def _other_known_type(cfg) -> bool:
 def _colocated(cfg) -> bool:
     """sync and colocate_async: rollout and training share the cards (V1 forces the naive weight sync, TB:406-407)."""
     return OmegaConf.select(cfg, "trainer.v1.trainer_mode", default=None) in ("sync", "colocate_async")
+
+
+def keep_full_state(cfg) -> Any:
+    """D10's trainer.ckpt_keep_full_state (None when absent: off)."""
+    mode = get(cfg, "trainer.ckpt_keep_full_state")
+    return None if mode is ABSENT else mode
+
+
+def _full_state(cfg) -> bool:
+    """Every checkpoint keeps the training state (SAVE_CONTENTS), except with D10's none."""
+    return keep_full_state(cfg) != "none"
+
+
+def _hf_only(cfg) -> bool:
+    return keep_full_state(cfg) == "none"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -631,7 +650,12 @@ EXPECTED: List[Expect] = [
     Expect("trainer.checkpoint_callback_class", OneOf(None, CHECKPOINT_CALLBACK, allow_absent=True),
            "trainer_impl stock (smoke S0)", _stock),
     Expect(A + ".checkpoint.save_contents", SameSet(SAVE_CONTENTS),
-           Y8 + ":72-76 (without hf_model the chain would evaluate an empty folder, PEAR m7)"),
+           Y8 + ":72-76 (without hf_model the chain would evaluate an empty folder, PEAR m7)", _full_state),
+    Expect(A + ".checkpoint.save_contents", SameSet(SAVE_CONTENTS_HF_ONLY),
+           "D10 keep_full_state none: the bf16 HF export only, no optimizer (k_item7/d10/D10_DIFF.md)", _hf_only),
+    Expect("trainer.resume_mode", "disable", "D10 keep_full_state none: a run never resumes", _hf_only),
+    Expect("trainer.ckpt_keep_full_state", OneOf(None, *KEEP_FULL_STATE, allow_absent=True),
+           "D10 gated diff (absent or null: off)"),
     # P1 decision 4: verl q38 f95280ef, fsdp_checkpoint_manager.py cast_hf_state_dict; on after runs/q38-bf16check
     # PASS_IDENTICAL (2026-11-20).  Model-type gated (the start model's config.json): qwen3_5 must have it, another
     # readable type must not set hf_dtype (its export stays fp32 as before); an unreadable config.json gets neither rule

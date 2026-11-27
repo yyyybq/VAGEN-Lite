@@ -36,6 +36,11 @@ training, TB:470) turn numpy integer / floating scalars into Python floats (``pl
 log has ``training/num_turns/max:12.0`` where numpy 2 printed ``np.int64(12)``, which the training chain's metric
 regex does not read (data_gen/interiorgs_v10/train_chain.py _METRIC).
 
+One more override is gated (D10, off unless ``trainer.ckpt_keep_full_state`` is ``latest``;
+q38/tmp_tests/k_item7/d10/D10_DIFF.md): ``_save_checkpoint`` (TB:1005-1090) first cuts the earlier COMPLETE checkpoints
+to their HF export (vagen.q38.ckpt_callback.prune_before_save, which does nothing in any other mode), then runs the
+parent's save as it is.
+
 Metric names this module writes (all int or float; MetricsAggregator drops bools, V1/utils.py:57-71):
 actor/entropy, actor/entropy_v1, actor/kl_loss, actor/kl_loss_v1, vagen/guard/entropy_t1_calib,
 vagen/guard/entropy_t08_calib, vagen/guard/entropy_tokens, vagen/guard/calib_tokens, vagen/adv/real_rows,
@@ -476,6 +481,17 @@ class VagenTrainerMixin:
         if isinstance(val_metrics, dict):
             plain_metric_scalars(val_metrics)
         return val_metrics
+
+    # ---- 7. checkpoints (D10, gated) ----------------------------------------------------------------------------------
+
+    def _save_checkpoint(self):
+        """D10 (off unless trainer.ckpt_keep_full_state is latest): the earlier COMPLETE checkpoints cut to their HF
+        export before the save, so one full state is on disk at a time; then the parent's save (TB:1005-1090) as it
+        is (it calls the checkpoint callback's on_save at its end, TB:1075-1090)."""
+        from vagen.q38.ckpt_callback import prune_before_save
+
+        prune_before_save(self.config, self.global_steps)
+        return super()._save_checkpoint()
 
 
 class VagenSyncTrainer(VagenTrainerMixin, PPOTrainerSync):

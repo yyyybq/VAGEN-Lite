@@ -105,6 +105,25 @@ its latest checkpoint; together with the start-up resubmissions at most N per ru
 and the trainer are resubmitted), an SFT job (its model folder is moved aside first) and an evaluation job (it goes
 on from the results already written).  Every resubmission is kept in state["job_retries"] and shown in PROGRESS.md.
 
+q38 D10 (gated, off unless a run's plan rl has "keep_full_state"; q38/tmp_tests/k_item7/d10/D10_DIFF.md): the value goes
+to rl-config as --keep-full-state.  With "none" (the run keeps only the bf16 HF export of its checkpoints and never
+resumes) no trainer and no render service is resubmitted once the run has a checkpoint folder (a new trainer would
+start again from step 0), and a run with checkpoints but no trainer job is not submitted again: the run ends, with its
+record in state["no_resume"], and the step fails as for any run without its endpoint; what happens to the run is the
+user's decision.  The start-up resubmissions (before the first update, so before any checkpoint) are as before.
+rl-config refuses "none" with an extension (plan rl "extend", plan "extend_to"), without plan "rl_runs" and for the
+QA env.
+
+q38 D8 (PREREG_Q38 3.8 D8; gated, off unless plan "endpoint_complete" is true): a checkpoint counts only with its
+COMPLETE marker (checkpoints/global_step_N/COMPLETE, vagen.q38.ckpt_callback writes it after the save and the HF
+export; ckpt_complete), not with its folder alone, so an interrupted save at the endpoint is not taken for the
+endpoint reached.  With the switch: _ppo_runs skips a run at the start, takes it for reached in the poll loop and
+leaves it out of the failure list only with its endpoint's COMPLETE (the legacy single run, _ppo, the same); plan eval
+"stop_invalid" (watch_checkpoints) waits for a checkpoint's COMPLETE before it evaluates it; evaluate keeps of a
+guard-stopped run the checkpoints with COMPLETE and refuses (ChainError, nothing submitted) any other run's planned
+checkpoint without it.  The value must be true or false (null: off; check_endpoint_complete_key, rl_config and again
+before any PPO submit and evaluate).  rl_extend's validation evaluations (_extend_by_validation) are unchanged.
+
 Round 12 batch (new switches, the user's decision of 2026-10-21: up to 5 start-up resubmissions, and where they
 fail): plan "startup_retries_separate": true gives the start-up resubmissions only their own limit (plan "rl"
 "startup" "retries"); without it they also count against plan "retries".  Plan "record_nodes": true keeps the
@@ -1070,6 +1089,58 @@ class Chain:
         marker = run_dir / "checkpoints" / f"global_step_{endpoint}" / "COMPLETE"
         return marker if marker.is_file() else None
 
+    def ckpt_complete(self, run_dir: Path, step: int) -> bool:
+        """q38 D8 (PREREG_Q38 3.8 D8; plan "endpoint_complete", off unless true): whether the checkpoint of ``step``
+        counts -- with the switch only with its COMPLETE marker (vagen.q38.ckpt_callback writes it after the save and
+        its HF export), without it, as before, when its global_step folder exists."""
+        ck = run_dir / "checkpoints" / f"global_step_{step}"
+        if self.plan.get("endpoint_complete"):
+            return (ck / "COMPLETE").is_file()
+        return ck.is_dir()
+
+    def check_endpoint_complete_key(self) -> None:
+        """q38 D8 (plan "endpoint_complete"): read by truthiness (ckpt_complete), so a string such as "false" would
+        switch it on; when given and not null it must be true or false.  Absent or null: off, no-op."""
+        value = self.plan.get("endpoint_complete")
+        if value is not None and not isinstance(value, bool):
+            raise ChainError(f"plan endpoint_complete must be true or false, not {value!r}: the chain reads it by "
+                             "truthiness (Chain.ckpt_complete), so a string such as \"false\" would switch it on")
+
+    def no_resume_reason(self, run: Dict[str, Any]) -> Optional[str]:
+        """q38 D10 (plan rl "keep_full_state", off unless set): with "none" the run keeps no training state, so once its
+        checkpoint folder holds a global_step folder a resubmitted trainer would start again from step 0 over it (and
+        vagen.q38.ppo_v1 refuses to start); the reason not to resubmit it or submit it again, else None.  Always None
+        without the key and with "latest" (that run resumes from its newest checkpoint as before)."""
+        if run["rl"].get("keep_full_state") != "none":
+            return None
+        ckpts = run["run_dir"] / "checkpoints"
+        steps = []
+        for p in (ckpts.glob("global_step_*") if ckpts.is_dir() else []):
+            try:
+                steps.append(int(p.name.split("global_step_")[-1]))
+            except ValueError:
+                continue
+        if not steps:
+            return None
+        return (f"D10 keep_full_state none: no resubmission, {ckpts} holds global_step_{max(steps)} and the run keeps "
+                f"no training state (a new trainer would start again from step 0); the user decides")
+
+    def check_keep_full_state(self, run: Dict[str, Any]) -> None:
+        """q38 D10 (plan rl "keep_full_state", off unless set): the value and the plans it cannot go with."""
+        keep = run["rl"].get("keep_full_state")
+        if keep is None:
+            return
+        if keep not in ("latest", "none"):
+            raise ChainError(f"rl keep_full_state must be latest, none or absent, not {keep!r}")
+        if self.qa_env(run):
+            raise ChainError("rl keep_full_state is a switch of the q38 stack (training_prep rl-config), not of the "
+                             "QA env's rl-config")
+        if keep == "none" and (run["rl"].get("extend") or self.plan.get("extend_to")):
+            raise ChainError("rl keep_full_state none keeps no optimizer state: no extension (rl extend, plan "
+                             "extend_to) can continue the run")
+        if keep == "none" and not self.plan.get("rl_runs"):
+            raise ChainError("rl keep_full_state none is for plan rl_runs (the matrix's runs)")
+
     def vision_crash_stop(self, name: str, run: Dict[str, Any], st: Dict[str, Any]) -> Optional[str]:
         """Plan rl guards "vision_token_crashes" (N; off unless given), the user's rule 91 (decision 99 of 2026-11-01:
         in the chain): a trainer that ended before the endpoint is recorded once (state["trainer_crashes"][name]: its
@@ -1725,6 +1796,9 @@ class Chain:
         return env == "p0_qa"
 
     def rl_config(self) -> None:
+        self.check_endpoint_complete_key()  # q38 D8 (gated): before any rl-config runs
+        for run in self.rl_runs().values():  # q38 D10 (gated): every run's switch checked before any rl-config runs
+            self.check_keep_full_state(run)
         for name, run in self.rl_runs().items():
             rl = run["rl"]
             if self.qa_env(run):  # the QA RL pilot: its own rl-config (data_gen.interiorgs_v10.qa_rl)
@@ -1764,7 +1838,8 @@ class Chain:
                               ("critic_warmup", "--critic-warmup"),
                               ("test_freq", "--test-freq"), ("val_tasks", "--val-tasks"),
                               ("train_batch_size", "--train-batch-size"),
-                              ("ppo_mini_batch_size", "--ppo-mini-batch-size"), ("save_freq", "--save-freq")):
+                              ("ppo_mini_batch_size", "--ppo-mini-batch-size"), ("save_freq", "--save-freq"),
+                              ("keep_full_state", "--keep-full-state")):  # q38 D10 (gated)
                 if rl.get(key) is not None:
                     args += [flag, str(rl[key])]
             for key, flag in (("progress_weights", "--progress-weights"), ("milestone_rewards", "--milestone-rewards")):
@@ -1865,15 +1940,29 @@ class Chain:
     def _ppo_runs(self, step: str, endpoint: int, only: Optional[set] = None) -> None:
         """Round 11: every run of plan "rl_runs" at the same time (its render service on 1 card, PPO on 8), up to
         ``endpoint``; a run whose endpoint checkpoint exists is skipped.  A failed run does not stop the others;
-        the step fails after all ended if any failed."""
+        the step fails after all ended if any failed.  q38 D10 (plan rl "keep_full_state" none, off unless set): a run
+        with checkpoints is neither resubmitted nor submitted again (no_resume_reason).  q38 D8 (plan
+        "endpoint_complete", off unless true): the endpoint checkpoint counts only with its COMPLETE (ckpt_complete)."""
         from . import job_sco
 
+        self.check_endpoint_complete_key()  # q38 D8 (recheck, for a chain resumed past rl_config)
         # a run stopped by a guard stays stopped when the chain is started again (round 12 batch: a restart had
         # submitted the stopped run anew, and taken its ended render service for a dead one)
         stopped_before = set(self.state.get("guard_stops") or {})
         runs = {n: r for n, r in self.rl_runs().items()
-                if not (r["run_dir"] / "checkpoints" / f"global_step_{endpoint}").is_dir() and (only is None or n in only)
+                if not self.ckpt_complete(r["run_dir"], endpoint) and (only is None or n in only)  # q38 D8 (gated)
                 and n not in stopped_before}
+        # q38 D10 (plan rl "keep_full_state" none, off unless set): a run with checkpoints and no trainer job (its job
+        # was deleted when the chain stopped) would start again from step 0 over them: not submitted, the user decides
+        blocked = {}
+        for name, run in list(runs.items()):
+            why = None if (run["run_dir"] / "job_rl" / "submission.json").exists() else self.no_resume_reason(run)
+            if why:
+                blocked[name] = why
+                runs.pop(name)
+                self.state.setdefault("no_resume", {})[name] = {"reason": why, "at": "start", "utc": now()}
+        if blocked:
+            self.save()
 
         def submit_renderer(name: str, d: Path, pool: Optional[str] = None) -> None:
             for f in ("STOP_RENDERER", "renderer_endpoint.txt", "renderer_endpoint.tmp"):
@@ -2029,7 +2118,7 @@ class Chain:
                             continue
                     rl_done = self.job_gone(st_rl)
                     r_done = self.job_gone(st_r)
-                    reached = (d / "checkpoints" / f"global_step_{endpoint}").is_dir()
+                    reached = self.ckpt_complete(d, endpoint)  # q38 D8 (gated): with the switch, its COMPLETE
                     used = (0 if self.plan.get("startup_retries_separate")  # start-up resubmissions: their own limit
                             else len((self.state.get("startup_retries") or {}).get(name, [])))
                     crash_stop = self.vision_crash_stop(name, run, st_rl) if rl_done and not reached else None
@@ -2043,7 +2132,12 @@ class Chain:
                     # q38, question 1: a failed prompt group ends the trainer before its endpoint like any other end;
                     # the record names it
                     note = self.trainer_note(d) if rl_done and not reached else None
-                    if rl_done and not reached and self.take_retry(  # round 12 batch: resume from the last checkpoint
+                    # q38 D10 (plan rl "keep_full_state" none, off unless set): no resubmission once the run has a
+                    # checkpoint (no_resume_reason); else the round 12 batch resubmissions below as before
+                    no_resume = (self.no_resume_reason(run) if (rl_done and not reached) or (r_done and not rl_done)
+                                 else None)
+                    # round 12 batch: resume from the last checkpoint
+                    if rl_done and not reached and not no_resume and self.take_retry(
                             f"rl/{name}", "trainer", st_rl.get("job_id"),
                             f"trainer ended {st_rl.get('state')}" + (f" ({note})" if note else ""), used, hosts_rl):
                         job_sco.delete(d, "job_rl")
@@ -2053,7 +2147,7 @@ class Chain:
                                         pool=(renderer_pool_of(d) if first else None) or self.job_pool(name))
                         job_sco.submit(d, job_dir="job_rl")
                         continue
-                    if not rl_done and r_done and self.take_retry(
+                    if not rl_done and r_done and not no_resume and self.take_retry(
                             f"rl/{name}", "renderer", st_r.get("job_id"), f"render service ended {st_r.get('state')}", used,
                             hosts_r):
                         if first:  # renderer_first: a new service; the trainer goes too only if it has the dead one's address
@@ -2100,6 +2194,11 @@ class Chain:
                         drop_job(d, "job_rl")
                         ended[name] = f"renderer {st_r.get('state')}"
                         active.pop(name)
+                    if no_resume and name in ended and not reached:  # q38 D10: the record says why it stopped
+                        ended[name] = f"{ended[name]}; {no_resume}"
+                        self.state.setdefault("no_resume", {})[name] = {"reason": no_resume, "ended": ended[name],
+                                                                        "utc": now()}
+                        self.save()
                 for name, run in list(active.items()):  # round 11: the stop conditions (plan rl.guards)
                     if self.endpoint_done(run["run_dir"], endpoint) is not None:
                         continue  # plan "endpoint_race_fix": a run whose endpoint is saved is not stopped by a guard
@@ -2137,7 +2236,8 @@ class Chain:
                         job_sco.delete(run["run_dir"], j)
         stopped = self.state.get("guard_stops") or {}  # stopped by a guard: not a failure of the step
         bad = [f"{n} ({ended.get(n)})" for n, r in runs.items()
-               if not (r["run_dir"] / "checkpoints" / f"global_step_{endpoint}").is_dir() and n not in stopped]
+               if not self.ckpt_complete(r["run_dir"], endpoint) and n not in stopped]  # q38 D8 (gated)
+        bad += [f"{n} (not submitted: {why})" for n, why in blocked.items()]  # q38 D10
         if bad:
             raise ChainError("RL runs without a checkpoint at update " + str(endpoint) + ": " + ", ".join(bad))
 
@@ -2179,6 +2279,8 @@ class Chain:
                 continue
             for s in range(rule["every"], saved + 1, rule["every"]):
                 result = f"{name}_{s:03d}" if name else f"v10_rl_{s:03d}"
+                if self.plan.get("endpoint_complete") and not self.ckpt_complete(d, s):
+                    continue  # q38 D8 (gated): not evaluated before its COMPLETE (a save under way); no record
                 rec = watch.setdefault(f"{name}/{s}", {"result": result})
                 if rec.get("invalid") is not None or rec.get("failed"):
                     continue
@@ -2425,6 +2527,7 @@ class Chain:
         """Render service (1 card) + PPO (8 cards) to ``endpoint``; resumes from the latest checkpoint."""
         from . import job_sco
 
+        self.check_endpoint_complete_key()  # q38 D8 (recheck, for a chain resumed past rl_config)
         run = self.tr / "rl_run"
         run.mkdir(parents=True, exist_ok=True)
         jr, jl = "job_renderer" + suffix, "job_rl" + suffix
@@ -2452,7 +2555,7 @@ class Chain:
                 self.sleep(15)
             job_sco.delete(run, jl)
             job_sco.delete(run, jr)
-        if not (run / "checkpoints" / f"global_step_{endpoint}").is_dir():
+        if not self.ckpt_complete(run, endpoint):  # q38 D8 (gated): with the switch, its COMPLETE
             raise ChainError(f"no checkpoint at update {endpoint}")
 
     def extend_runs(self) -> Dict[str, Dict[str, Any]]:
@@ -2529,18 +2632,27 @@ class Chain:
             return
         every = int(ev.get("every", 50))
         options = list(ev.get("options") or [])
+        self.check_endpoint_complete_key()  # q38 D8 (gated)
+        gated = bool(self.plan.get("endpoint_complete"))  # q38 D8: only checkpoints with their COMPLETE
         models: Dict[str, Tuple[str, Optional[str], Sequence[str]]] = {}
         rl_names: List[str] = []
+        incomplete: List[str] = []  # q38 D8: planned checkpoints of runs not stopped by a guard, without COMPLETE
         for run_name, run in ({} if self.plan.get("eval_only") or self.plan.get("sft_only") else self.rl_runs()).items():
             ckpts = run["run_dir"] / "checkpoints"
             run_options = self.run_eval_options(options, run)
             for s in range(every, self.final_update(run_name or None) + 1, every):
                 name = f"{run_name}_{s:03d}" if run_name else f"v10_rl_{s:03d}"
                 hf = ckpts / f"global_step_{s}" / "actor" / "huggingface"
-                if run_name in (self.state.get("guard_stops") or {}) and not hf.is_dir():
-                    continue  # a run stopped by a guard: the checkpoints it reached
+                guard_stopped = run_name in (self.state.get("guard_stops") or {})
+                if guard_stopped and not (self.ckpt_complete(run["run_dir"], s) if gated else hf.is_dir()):
+                    continue  # a run stopped by a guard: the checkpoints it reached (q38 D8: with COMPLETE)
+                if gated and not guard_stopped and not self.ckpt_complete(run["run_dir"], s):
+                    incomplete.append(f"{name} ({ckpts / f'global_step_{s}'})")
                 models[name] = (str(hf), None, run_options)
                 rl_names.append(name)
+        if incomplete:  # q38 D8 (gated): before any evaluation job is submitted
+            raise ChainError("plan endpoint_complete: planned RL checkpoints without their COMPLETE marker (a save "
+                             "that did not finish, or a folder removed): " + ", ".join(incomplete))
         models.update({name: (m["model"], m.get("prompt_format"), list(m.get("options", options)))
                        for name, m in (ev.get("models") or {}).items()})
         single = len(sets) == 1 and not self.plan.get("eval_sets")  # the legacy layout: run names without the set

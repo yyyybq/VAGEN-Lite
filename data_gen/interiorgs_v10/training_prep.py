@@ -788,6 +788,11 @@ Q38_PACKAGE_SHAPE = ("candidates", "target_groups", "rollouts")
 Q38_HF_EXPORT_TYPES = ("qwen3_5",)
 Q38_HF_EXPORT_KEYS = ("hf_dtype", "hf_fp32_modules")  # under actor_rollout_ref.actor.checkpoint
 Q38_HF_EXPORT = {"hf_dtype": "bfloat16", "hf_fp32_module": "A_log"}  # what a qwen3_5 config must hold
+# D10 (gated, off unless --keep-full-state; q38/tmp_tests/k_item7/d10/D10_DIFF.md): trainer.ckpt_keep_full_state of the
+# q38 checkpoint callback (vagen/q38/ckpt_callback.py, docstring item 4); "none" also writes the HF-only save contents
+# and resume_mode disable, which the callback and the contract require
+Q38_KEEP_FULL_STATE = ("latest", "none")
+Q38_HF_ONLY_CONTENTS = ("hf_model",)
 # The 27B main-line RL (q38/tmp_tests/k_mainrl, 2026-11-20).  A qwen3_5 start model's jobs run the V1 entry
 # vagen.q38.ppo_v1 (vagen/models/model_types.py: the type's V10_PPO_MODULE), which reads only a V1 config, so rl-config
 # writes the q38 stack for these types when --stack is not given, and refuses --stack 8b for them; every other type
@@ -884,9 +889,11 @@ def q38_check_options(args: argparse.Namespace) -> None:
 def q38_ppo_config(ppo8: Dict[str, Any], n_train: int, type_overrides: Optional[Dict[str, Any]] = None,
                    default_path: Optional[Path] = None,
                    delta_path: Optional[Path] = None,
-                   layouts: Optional[Dict[str, Path]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+                   layouts: Optional[Dict[str, Path]] = None,
+                   keep_full_state: Optional[str] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """(the complete q38 V1 config, its report) for the run whose 8B config is ``ppo8`` (``n_train`` train rows).
-    Refuses an 8B config the V1 trainer would not run as the 8B one ran."""
+    Refuses an 8B config the V1 trainer would not run as the 8B one ran.  ``keep_full_state`` (D10, default None:
+    off) is q38_keep_full_state's."""
     import copy
     import hashlib
 
@@ -926,6 +933,7 @@ def q38_ppo_config(ppo8: Dict[str, Any], n_train: int, type_overrides: Optional[
             _q38_get(cfg, parent)[1].pop(last)
     hf_export = q38_hf_export(cfg)
     layout = q38_layout(cfg, Q38_LAYOUTS if layouts is None else layouts)
+    keep = q38_keep_full_state(cfg, keep_full_state)  # D10 (gated): None leaves cfg as it is
     # the learning-rate horizon is the recipe's (V1 fixes it at start-up, TB:792-813); the 8B template must agree
     horizon = int(cfg["trainer"]["total_training_steps"])
     if trainer8.get("total_training_steps") != horizon:
@@ -971,6 +979,8 @@ def q38_ppo_config(ppo8: Dict[str, Any], n_train: int, type_overrides: Optional[
               "ga_8b": cfg["vagen"]["ga_8b"], "removed": [k for k in Q38_REMOVED],
               "host_mem_log_interval_s": interval, "hf_export": hf_export, "layout": layout,
               "run_keys_over_recipe": overrides or None}
+    if keep is not None:  # D10: only when set, so every other report stays as it was
+        report["keep_full_state"] = keep
     return cfg, report
 
 
@@ -995,6 +1005,24 @@ def q38_hf_export(cfg: Dict[str, Any]) -> Dict[str, Any]:
                          f"actor_rollout_ref.actor.checkpoint.hf_dtype {Q38_HF_EXPORT['hf_dtype']} and hf_fp32_modules "
                          f"[{Q38_HF_EXPORT['hf_fp32_module']}], not {dtype!r} / {fp32_modules!r}")
     return {"model_type": model_type, "hf_dtype": dtype, "hf_fp32_modules": list(fp32_modules)}
+
+
+def q38_keep_full_state(cfg: Dict[str, Any], mode: Optional[str]) -> Optional[Dict[str, Any]]:
+    """D10 (gated, off unless --keep-full-state; q38/tmp_tests/k_item7/d10/D10_DIFF.md): writes
+    trainer.ckpt_keep_full_state; ``none`` also saves the HF export only (actor.checkpoint.save_contents [hf_model])
+    and never resumes (trainer.resume_mode disable).  With None ``cfg`` is not touched (the config is the one before
+    D10) and None is returned; else what the report records."""
+    if mode is None:
+        return None
+    if mode not in Q38_KEEP_FULL_STATE:
+        raise SystemExit(f"--keep-full-state must be one of {Q38_KEEP_FULL_STATE}, not {mode!r}")
+    cfg["trainer"]["ckpt_keep_full_state"] = mode
+    ckpt = cfg["actor_rollout_ref"]["actor"]["checkpoint"]
+    if mode == "none":
+        ckpt["save_contents"] = list(Q38_HF_ONLY_CONTENTS)
+        cfg["trainer"]["resume_mode"] = "disable"
+    return {"mode": mode, "save_contents": list(ckpt.get("save_contents") or []),
+            "resume_mode": cfg["trainer"].get("resume_mode")}
 
 
 def q38_layout(cfg: Dict[str, Any], layouts: Dict[str, Path]) -> Dict[str, Any]:
@@ -1052,6 +1080,8 @@ def cmd_rl_config(args: argparse.Namespace) -> None:
                          f"--stack q38, not {stack!r}")
     if stack == "q38":  # the Qwen3.8-27B rerun: refused options before anything is written
         q38_check_options(args)
+    if getattr(args, "keep_full_state", None) is not None and stack != "q38":  # D10: the V1 callback's switch
+        raise SystemExit(f"--keep-full-state is an option of the q38 stack (the V1 trainer), not of {stack!r}")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     rows = _jsonl(Path(args.rows))
@@ -1311,7 +1341,8 @@ def cmd_rl_config(args: argparse.Namespace) -> None:
             _set(ppo, key, value)
     q38_report = None
     if stack == "q38":  # the Qwen3.8-27B rerun: verl's V1 config from this 8B one (q38_ppo_config)
-        ppo, q38_report = q38_ppo_config(ppo, len(parts["train"]), type_overrides)
+        ppo, q38_report = q38_ppo_config(ppo, len(parts["train"]), type_overrides,
+                                         keep_full_state=getattr(args, "keep_full_state", None))
     (out / "ppo.yaml").write_text(yaml.safe_dump(ppo, sort_keys=False))
     report = {"train": len(parts["train"]), "val": len(parts["val"]), "trial": bool(args.trial),
               "model": model, "system_prompt_matches_sft": True,
@@ -1739,6 +1770,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                    help="the Qwen3.8-27B rerun (docs/q38/DESIGN_ASYNC.md): q38 writes the complete config of verl's V1 "
                         "trainer (verl's default + configs/ppo_q38_delta.yaml + the run's keys) in place of the 8B "
                         "one; default q38 for a --model-type in Q38_STACK_TYPES (qwen3_5), else 8b")
+    c.add_argument("--keep-full-state", choices=Q38_KEEP_FULL_STATE, default=None,
+                   help="D10 (gated, default off; --stack q38 only): none keeps only the bf16 HF export of every "
+                        "checkpoint and never resumes (save_contents [hf_model], resume_mode disable); latest keeps "
+                        "the full training state of the newest checkpoint only (q38/tmp_tests/k_item7/d10/D10_DIFF.md)")
     c.add_argument("--out", required=True)
     u = sub.add_parser("subsets", help="round 12: nested train-scene subsets for the data-scale curve")
     u.add_argument("--trajectories", required=True, help="the SFT conversations (sft_trajectories.jsonl, with split)")
