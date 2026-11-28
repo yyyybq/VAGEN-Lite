@@ -347,6 +347,27 @@ class JobScoTest(unittest.TestCase):
             out = run(train, extra={"TRAIN_CC": "/x/gcc", "TRAIN_CXX": "/x/g++"})[2]
             self.assertEqual((out["CC"], out["CXX"]), ("/x/gcc", "/x/g++"))
 
+    def test_image_tag_and_override(self):
+        """2026-11-28: the registry kept only wc-dev:cci-20261125070041 after the platform move of 2026-11-25; a
+        submission asks for it, or for VAGEN_LITE_JOB_IMAGE when that is set."""
+        import os
+        from unittest import mock
+
+        self.assertEqual(J.IMAGE, "registry.cn-fz-01.fjscms.com/ccr_fj2/wc-dev:cci-20261125070041")
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "run"
+            J.prepare(run, 2, ["eval", "/e", "n", "/m", "-"], pool="h800")
+            calls = []
+            done = mock.Mock(returncode=0, stdout="created pt-abc123", stderr="")
+            env = {k: v for k, v in os.environ.items() if k != "VAGEN_LITE_JOB_IMAGE"}
+            with mock.patch.dict(os.environ, env, clear=True),                     mock.patch.object(J.subprocess, "run", lambda cmd, **k: calls.append(cmd) or done):
+                J.submit(run)
+            self.assertIn(f"--container-image-url={J.IMAGE}", calls[0])
+            (run / "job" / "submission.json").unlink()
+            with mock.patch.dict(os.environ, {"VAGEN_LITE_JOB_IMAGE": "registry.example/other:tag"}),                     mock.patch.object(J.subprocess, "run", lambda cmd, **k: calls.append(cmd) or done):
+                J.submit(run)
+            self.assertIn("--container-image-url=registry.example/other:tag", calls[1])
+
 
 if __name__ == "__main__":
     unittest.main()

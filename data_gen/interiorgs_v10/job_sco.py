@@ -39,7 +39,12 @@ DEFAULT_WORKTREE = "/mnt/umm/users/yinbaiqiao/VAGEN-Lite"  # the cluster checkou
 WORKTREE = os.environ.get("VAGEN_LITE_WORKTREE") or DEFAULT_WORKTREE
 SCRIPT = "examples/train/active_spatial/sco_interiorgs_v10_train.sh"
 SCO = "/mnt/umm/users/yinbaiqiao/.sco/bin/sco"
-IMAGE = "registry.cn-fz-01.fjscms.com/ccr_fj2/wc-dev:260617"
+# 2026-11-28 (the C line): after the platform's move of 2026-11-25 the registry (harbor, ccr_fj2/wc-dev) keeps the tag
+# cci-20261125070041 only; 260617, cci-20260728090900 and cci-20260920041829 are untagged.  A job asking for 260617
+# binds to a node and never starts (its pod stays Pending on the image pull: 49 jobs of this account, 11-25 to 11-28).
+# The new tag is the same dev image plus later snapshot layers (its build history).  VAGEN_LITE_JOB_IMAGE names
+# another image (read at submission).
+IMAGE = "registry.cn-fz-01.fjscms.com/ccr_fj2/wc-dev:cci-20261125070041"
 MOUNT = "019ec9f9-6d12-7d49-aad4-864b15c9eb06:/mnt/umm"
 POOL = "zoetrope"
 POOLS = ("zoetrope", "h800")  # same H800 cards, specs, image and storage
@@ -69,6 +74,11 @@ WAITING = {"STARTING", "PENDING", "QUEUING", "QUEUEING", "QUEUED", "WAITING", "C
 
 def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def image() -> str:
+    """The container image of a submission: VAGEN_LITE_JOB_IMAGE when set, else IMAGE."""
+    return os.environ.get("VAGEN_LITE_JOB_IMAGE") or IMAGE
 
 
 def prepare(run: Path, gpus: int, mode_args: List[str], job_dir: str = "job", pool: Optional[str] = None) -> Path:
@@ -104,7 +114,7 @@ def submit(run: Path, job_dir: str = "job") -> str:
     prefix = os.environ.get("VAGEN_LITE_JOB_PREFIX") or "interiorgs-v10"
     name = f"{prefix}-{prepared['mode_args'][0]}-{run.name}".replace("_", "-")[-60:]
     command = [SCO, "acp", "jobs", "create", "--workspace-name=aigc", f"--aec2-name={prepared.get('pool', POOL)}", f"--job-name={name}",
-               f"--priority={os.environ.get('VAGEN_LITE_JOB_PRIORITY') or 'HIGHEST'}", "--quota-type=reserved", f"--container-image-url={IMAGE}",
+               f"--priority={os.environ.get('VAGEN_LITE_JOB_PRIORITY') or 'HIGHEST'}", "--quota-type=reserved", f"--container-image-url={image()}",
                f"--storage-mount={MOUNT}", "--training-framework=pytorch", "--worker-nodes=1",
                f"--worker-spec={prepared['spec']}", f"--command=bash {job}/launch.sh"]
     res = subprocess.run(command, capture_output=True, text=True)
