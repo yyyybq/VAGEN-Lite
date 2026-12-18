@@ -98,6 +98,12 @@ PT_TARGET_GROUPS = 24
 # q38 config under vagen.turn_credit (V1's AlgoConfig refuses algorithm.turn_credit, vagen/q38/trainer.py)
 PT_TURN_CREDIT = {"episode_weight": 0, "baseline": "none", "phi_version": "success_table",
                   "unreadable_as_wrong": True, "unreadable_floor": -0.3}
+# 辛-稀疏 (PREREG_Q38 v2.0 section 4.4; the user's 2026-12-18 "都按推荐", item 1): 辛's settings with the per-turn
+# progress term off (turn_weight 0) and every turn given its episode's GRPO advantage on the episode's S0 return,
+# normalised within the task's group only (episode_weight 1, episode_norm "none": vagen/turn_credit.py
+# episode_terms); every other key, the phi table and the rest of the config as 辛's.  The only change of this commit.
+PT_SPARSE_TURN_CREDIT = dict(PT_TURN_CREDIT, episode_weight=1, turn_weight=0, episode_norm="none")
+PT_TURN_CREDIT_VARIANTS = (("辛", PT_TURN_CREDIT), ("辛-稀疏", PT_SPARSE_TURN_CREDIT))
 # the phi table: the 8B's success_table_tcn3_v1.json, reused (PREREG_Q38 3.4), checked by content
 PT_PHI_TABLE_NAME = "success_table_tcn3_v1.json"
 PT_PHI_TABLE_SHA256 = "3d77129b58779144d104f2abc83d407d1e2dc65a19b123fbe3cfbf3abd7a44bf"
@@ -516,20 +522,27 @@ class Computed(Matcher):
 
 
 class PtTurnCredit(Matcher):
-    """vagen.turn_credit of the Q5 PT arm: PT_TURN_CREDIT's values, a phi_table whose content is the 8B's table
-    (sha256 PT_PHI_TABLE_SHA256), no other key but the smoke dump's (PT_TURN_CREDIT_OPTIONAL), and settings that
+    """vagen.turn_credit of the Q5 PT arm: the values of one of PT_TURN_CREDIT_VARIANTS (辛's PT_TURN_CREDIT, or
+    辛-稀疏's PT_SPARSE_TURN_CREDIT) and no other key but phi_table and the smoke dump's (PT_TURN_CREDIT_OPTIONAL), a
+    phi_table whose content is the 8B's table (sha256 PT_PHI_TABLE_SHA256), and settings that
     vagen.turn_credit.settings accepts."""
+
+    @staticmethod
+    def value_problems(actual, values) -> List[str]:
+        out = [f"{k}={jsonable(actual.get(k, ABSENT))!r}, expected {v!r}" for k, v in values.items()
+               if not values_equal(actual.get(k, ABSENT), v)]
+        extra = sorted(set(actual) - set(values) - {"phi_table"} - set(PT_TURN_CREDIT_OPTIONAL))
+        if extra:
+            out.append(f"keys outside the PT settings: {extra}")
+        return out
 
     def problems(self, actual) -> List[str]:
         import hashlib
 
         if not isinstance(actual, dict):
             return [f"not a mapping: {jsonable(actual)!r}"]
-        out = [f"{k}={jsonable(actual.get(k, ABSENT))!r}, expected {v!r}" for k, v in PT_TURN_CREDIT.items()
-               if not values_equal(actual.get(k, ABSENT), v)]
-        extra = sorted(set(actual) - set(PT_TURN_CREDIT) - {"phi_table"} - set(PT_TURN_CREDIT_OPTIONAL))
-        if extra:
-            out.append(f"keys outside the PT settings: {extra}")
+        per = [(name, self.value_problems(actual, values)) for name, values in PT_TURN_CREDIT_VARIANTS]
+        out = [] if any(not p for _, p in per) else [f"as {name}: {'; '.join(p)}" for name, p in per]
         table = actual.get("phi_table")
         try:
             with open(os.path.expanduser(str(table)), "rb") as f:
@@ -550,8 +563,8 @@ class PtTurnCredit(Matcher):
         return not self.problems(actual)
 
     def describe(self, cfg, ctx):
-        return {"values": jsonable(PT_TURN_CREDIT), "phi_table_sha256": PT_PHI_TABLE_SHA256,
-                "optional": list(PT_TURN_CREDIT_OPTIONAL),
+        return {"values": jsonable(PT_TURN_CREDIT), "variants": {n: jsonable(v) for n, v in PT_TURN_CREDIT_VARIANTS},
+                "phi_table_sha256": PT_PHI_TABLE_SHA256, "optional": list(PT_TURN_CREDIT_OPTIONAL),
                 "problems": self.problems(get(cfg, "vagen.turn_credit"))}
 
 
