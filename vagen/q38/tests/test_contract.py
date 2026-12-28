@@ -92,6 +92,35 @@ class Base(unittest.TestCase):
         return report
 
 
+class TestFormatResponseLength(Base):
+    """2026-12-28: an answer format with its own whole-episode budget, and no other run with that budget."""
+
+    KEY, FMT = R + ".response_length", "data.train_files#format_response_length"
+
+    def with_format(self, fmt, length):
+        cfg = self.base()
+        path = Path(self.tmp.name) / f"train_{fmt}.yaml"
+        doc = OmegaConf.to_container(OmegaConf.create(ENV_YAML % (12, N_ENVS, N_ENVS)), resolve=False)
+        doc["envs"][0]["config"]["prompt_format_example"] = fmt
+        path.write_text(OmegaConf.to_yaml(OmegaConf.create(doc)))
+        put(cfg, "data.train_files", str(path))
+        put(cfg, "data.max_response_length", length)
+        put(cfg, self.KEY, length)
+        return cfg
+
+    def test_the_formats_budget(self):
+        from data_gen.interiorgs_v10.training_prep import CONCAT_RESPONSE_LENGTH, FORMAT_RESPONSE_LENGTH
+
+        self.assertEqual((CONCAT_RESPONSE_LENGTH, FORMAT_RESPONSE_LENGTH), (C.RESPONSE_LENGTH, C.FORMAT_RESPONSE_LENGTH))
+        for fmt, length in (("json_delta_think", 7168), ("json_delta", 4096), ("action_names", 4096)):
+            report = self.assertNotViolates(self.with_format(fmt, length), self.FMT)
+            self.assertNotIn(self.KEY, report["violations"])
+        for fmt, length in (("json_delta_think", 4096), ("json_delta", 7168), ("action_names", 7168)):
+            self.assertViolates(self.with_format(fmt, length), self.FMT)
+        report = self.assertViolates(self.with_format("json_delta", 2048), self.FMT)
+        self.assertIn(self.KEY, report["violations"])
+
+
 # one config change per FORBIDDEN rule (DESIGN 3.1 last table); every rule must have a case
 FORBIDDEN_CASES = {
     "top_p_below_1_with_tis": [(R + ".top_p", 0.92)],

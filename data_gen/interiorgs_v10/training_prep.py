@@ -360,6 +360,10 @@ FORMAL_PPO: Dict[str, Any] = {
 # loop, trainer.concat_multi_turn, GAE over the whole sequence; the response budget must hold every later turn).
 HISTORY_MODES = ("none", "no_concat", "concat")
 CONCAT_RESPONSE_LENGTH = 4096  # 12 turns x (81 image tokens + ~150 text + the answer) stay well below this
+# 2026-12-28 (continuous action, the user's approval of a larger budget for the thinking version): an answer format
+# whose 12 turns do not fit 4,096.  json_delta_think: 12 answers of at most 171 tokens + 11 observations of at most 291
+# = 5,253 for the longest demonstrations; with a first prompt of at most 1,024 tokens it stays in the context of 8,192.
+FORMAT_RESPONSE_LENGTH = {"json_delta_think": 7168}
 
 
 # Round 11: the reward presets of the RL env.  "S0": the template's sparse reward (success +5, step -0.01, blocked
@@ -1515,6 +1519,10 @@ def cmd_rl_config(args: argparse.Namespace) -> None:
     q38_report = None
     if stack == "q38":  # the Qwen3.8-27B rerun: verl's V1 config from this 8B one (q38_ppo_config)
         ppo, q38_report = q38_ppo_config(ppo, len(parts["train"]), type_overrides)
+    if fmt in FORMAT_RESPONSE_LENGTH:  # the format's whole-episode budget (vagen.q38.contract expects the same)
+        if not ppo["trainer"].get("concat_multi_turn") and stack != "q38":
+            raise SystemExit(f"--format-example {fmt} is for the concat history mode (--history-mode concat)")
+        _set(ppo, "data.max_response_length", FORMAT_RESPONSE_LENGTH[fmt])
     (out / "ppo.yaml").write_text(yaml.safe_dump(ppo, sort_keys=False))
     report = {"train": len(parts["train"]), "val": len(parts["val"]), "trial": bool(args.trial),
               "model": model, "system_prompt_matches_sft": True,
@@ -1553,6 +1561,8 @@ def cmd_rl_config(args: argparse.Namespace) -> None:
               "depth_flagged_checked": len(flagged), "depth_flagged_in_train": len(flagged_in_train),
               "train_scenes": len({r["scene_id"] for r in parts["train"]}),
               "by_family_train": dict(Counter(r["task_type"] for r in parts["train"]))}
+    if fmt in FORMAT_RESPONSE_LENGTH:  # only then, so every other report stays as it was
+        report["max_response_length"] = FORMAT_RESPONSE_LENGTH[fmt]
     if footprint is not None:  # experiment 3A: only when set, so every other report stays as it was
         report["turn_footprint_radius"] = float(footprint)
     if turn_credit is not None:  # reward line (2026-11-01); only when set (RW writes both keys always), so every

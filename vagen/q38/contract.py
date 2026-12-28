@@ -45,6 +45,9 @@ CONTRACT_VERSION = 1
 # response_length_per_turn against these (MF8); 12 turns plus the initial frame is the image limit.
 MAX_TURNS = 12
 RESPONSE_LENGTH_PER_TURN = 384
+RESPONSE_LENGTH = 4096
+# 2026-12-28 (continuous action): answer formats with a larger whole-episode budget (training_prep.FORMAT_RESPONSE_LENGTH)
+FORMAT_RESPONSE_LENGTH = {"json_delta_think": 7168}
 LIMIT_IMAGES = MAX_TURNS + 1
 # actor/kl_loss in the 8B unit = V1 value x rows / (vagen.ga_8b x n_real) (vagen/q38/trainer.py kl_to_8b_unit), where
 # rows = len(batch), the actor batch after padding = (ppo_mini_batch_size x rollout.n) x the number of mini-batches (V1
@@ -395,6 +398,9 @@ def read_env_specs(path: str) -> List[dict]:
             "response_length_per_turn": spec.get("response_length_per_turn", None),
             "agent_name": spec.get("agent_name", None),
         })
+        fmt = (spec.get("config") or {}).get("prompt_format_example")
+        if fmt in FORMAT_RESPONSE_LENGTH:  # only then, so every other run's record stays as it was
+            specs[-1]["prompt_format_example"] = fmt
     return specs
 
 
@@ -561,6 +567,12 @@ def _total_epochs_expected(cfg, ctx):
     horizon = get(cfg, "trainer.total_training_steps")
     horizon = horizon if isinstance(horizon, int) and horizon > 0 else LR_HORIZON
     return math.ceil(horizon / ctx.steps_per_epoch) + 1
+
+
+def _format_response_length(cfg, ctx):
+    """The whole-episode budget of the train env's answer format."""
+    found = {s.get("prompt_format_example") for s in ctx.env_specs.get("train", [])}
+    return FORMAT_RESPONSE_LENGTH.get(next(iter(found)), RESPONSE_LENGTH) if len(found) == 1 else RESPONSE_LENGTH
 
 
 def _rollout_data_dir_expected(cfg, ctx):
@@ -752,7 +764,11 @@ EXPECTED: List[Expect] = [
            "8B parity run: raw_logprobs makes training/rollout_probs_diff_* comparable with the 8B's 0.0030",
            parity_mode),
     Expect(R + ".prompt_length", 4096, Y8 + ":289 (data.max_prompt_length)"),
-    Expect(R + ".response_length", 4096, Y8 + ":290 (data.max_response_length; 384 a turn via max_tokens)"),
+    Expect(R + ".response_length", 4096, Y8 + ":290 (data.max_response_length; 384 a turn via max_tokens)",
+           lambda cfg: get(cfg, R + ".response_length") not in FORMAT_RESPONSE_LENGTH.values()),
+    Expect("data.train_files#format_response_length", Computed(_format_response_length, "the answer format's budget"),
+           "continuous action 2026-12-28: a format with its own whole-episode budget, no other run with that budget",
+           getter=lambda cfg, ctx: get(cfg, R + ".response_length")),
     Expect(R + ".limit_images", LIMIT_IMAGES, "12 turns + the initial frame (MF8); vLLM 0.28 default not checked"),
     Expect(R + ".agent.agent_loop_config_path", AGENT_LOOP_CONFIG, "DESIGN 2.1 (AL:559-561)"),
     Expect(R + ".agent.default_agent_loop", AGENT_NAME, "DESIGN 3.1"),
