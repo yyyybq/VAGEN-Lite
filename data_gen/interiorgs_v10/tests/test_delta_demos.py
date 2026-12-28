@@ -45,6 +45,36 @@ class Geometry(unittest.TestCase):
             self.assertGreaterEqual(len(targets), math.ceil(total / D.MAX_TURN_UNITS))
 
 
+class WhatThePictureShows(unittest.TestCase):
+    """Cases of the independent review of 2026-12-28: a camera 1.2 m up that looks along +x (left = +y)."""
+
+    def state(self, lo, hi, others=(), walls=()):
+        from vagen.envs.active_spatial import target_visibility as TV
+
+        c2w = np.eye(4)
+        c2w[:3, :3] = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+        c2w[:3, 3] = (0.0, 0.0, 1.2)
+        occ = TV.OccluderSet.from_boxes([("x", "sofa", lo, hi)] + [(f"o{i}", "table", a, b) for i, (a, b) in
+                                                                      enumerate(others)], walls)
+        obj = {"id": "x", "bbox_min": lo, "bbox_max": hi}
+        K = np.array([[222.0, 0.0, 128.0], [0.0, 222.0, 128.0], [0.0, 0.0, 1.0]])
+        view = T.shown(c2w, obj, occ, K, 256, 256)
+        clear = TV.object_visibility(c2w, obj, occ, K, 256, 256)["visible"]
+        return T.state_of(view["framed"], view["covered"], 1.0, clear)
+
+    def test_large_things_close_by(self):
+        self.assertEqual(self.state((0.1, 0.4, 0.0), (2.1, 1.3, 0.8)), "part")     # was "not in the picture"
+        self.assertNotEqual(self.state((-0.82, 0.68, 0.0), (1.18, 1.58, 0.8)), "hidden")  # nothing in between
+        self.assertEqual(self.state((-0.5, 0.6, 0.0), (3.0, 1.2, 2.0)), "part")    # was "fully visible"
+
+    def test_covered_small_and_behind(self):
+        self.assertEqual(self.state((2.5, -1.0, 0.0), (3.4, 1.0, 0.8), [((1.8, -1.0, 0.0), (2.0, 0.0, 1.1))]), "part")
+        self.assertEqual(self.state((3.5, -0.1, 0.9), (3.7, 0.1, 1.2)), "whole")   # small, but all of it
+        self.assertEqual(self.state((3.5, -0.4, 0.0), (4.0, 0.4, 0.8), [((1.5, -1.0, 0.0), (1.7, 1.0, 1.9))]), "hidden")
+        self.assertEqual(self.state((3.5, -0.4, 0.0), (4.0, 0.4, 0.8), (), [((2.0, -2.0), (2.0, 2.0))]), "hidden")
+        self.assertEqual(self.state((-3.0, -0.4, 0.0), (-2.0, 0.4, 0.8)), "out")
+
+
 class Answers(unittest.TestCase):
     def test_the_written_answer_reads_back_as_the_planned_move(self):
         plan = {"moves": [(0.47, -0.12, 33.0), (-0.05, 0.0, -7.0)], "think": ["I see it.", "Now closer."]}
@@ -66,12 +96,13 @@ class Answers(unittest.TestCase):
 
     def test_release_needs_every_condition(self):
         rec = {"kept": 9500, "kept_by_split": {"train": 9000, "val": 500}, "share_kept_by_family": {"a": 0.9, "b": 0.85},
-               "fake_frames": False}
+               "fake_frames": False, "start_not_free": 0}
         rep = {f: {"records": 9500, "identical": 9500} for f in D.FORMATS}
         self.assertTrue(D.release(rec, rep, D.FORMATS)["released"])
         self.assertFalse(D.release(dict(rec, kept_by_split={"train": 8999}), rep, D.FORMATS)["released"])
         self.assertFalse(D.release(dict(rec, share_kept_by_family={"a": 0.849}), rep, D.FORMATS)["released"])
         self.assertFalse(D.release(dict(rec, fake_frames=True), rep, D.FORMATS)["released"])
+        self.assertFalse(D.release(dict(rec, start_not_free=1), rep, D.FORMATS)["released"])
         self.assertFalse(D.release(rec, dict(rep, json_delta={"records": 9500, "identical": 9499}),
                                    D.FORMATS)["released"])
 

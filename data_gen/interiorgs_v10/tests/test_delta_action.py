@@ -306,5 +306,90 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(E.unreadable_form("go"), "no_action_tag")
 
 
+class Chain(unittest.TestCase):
+    @staticmethod
+    def log(entropies):
+        return "\n".join(f"step:{i} - actor/entropy:{v} - actor/kl_loss:0.0" for i, v in enumerate(entropies, 1))
+
+    def test_entropy_rise_guard(self):
+        from data_gen.interiorgs_v10.train_chain import guard_reason as guard
+
+        g = {"kl_max": 1.0, "entropy_rise_max": 0.3, "entropy_window": 5}
+        self.assertIsNone(guard(self.log([0.8, 0.8, 0.8] + [1.05] * 9), g))   # high, but not risen
+        self.assertIsNone(guard(self.log([0.8, 0.8, 0.8] + [1.2] * 4), g))    # four updates only
+        self.assertIsNone(guard(self.log([0.8, 0.8, 0.8] + [1.2] * 4 + [1.0]), g))
+        self.assertIn("above its start", guard(self.log([0.8, 0.8, 0.8] + [1.2] * 5), g))
+        self.assertIsNone(guard(self.log([0.8, 0.8, 0.8] + [1.2] * 5), {"kl_max": 1.0}))  # off unless given
+        self.assertIn("entropy above 0.3", guard(self.log([0.4] * 5), {"kl_max": 1.0, "entropy_max": 0.3}))
+
+    def test_formats_of_llamafactory_records(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from data_gen.interiorgs_v10.training_prep import sft_format_examples
+        from vagen.envs.active_spatial import prompt as P
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for fmt in ("json_delta", "json_delta_think", "action_names"):
+                f = Path(tmp) / f"{fmt}.jsonl"
+                f.write_text(json.dumps({"messages": [{"role": "system", "content": "s"}, {
+                    "role": "user", "content": "<image>\n" + P.action_format_line("|", 5, fmt)}]}) + "\n")
+                self.assertEqual(sft_format_examples([f]), [] if fmt == "action_names" else [fmt])
+
+    def test_wrong_format_never_ends_as_zero(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        from data_gen.interiorgs_v10.training_prep import sft_task_ids
+        from vagen.envs.active_spatial import prompt as P
+
+        bad, old = fence('{"forward_m": 1}'), "<action>move_forward|</action>"
+        for fmt, answer in (("action_names", bad), (None, bad), ("json_delta", old), ("json_delta_think", old)):
+            seen = [0, 0]
+            row = {"trajectory": [{"answer": answer, "valid": False}] * 10}
+            for _ in range(4):
+                E.stop_on_other_format(row, fmt, seen)
+            with self.assertRaises(SystemExit):
+                E.stop_on_other_format(row, fmt, seen)
+        for fmt, answer in (("action_names", old), ("json_delta", bad)):  # merely unreadable: the run goes on
+            E.stop_on_other_format({"trajectory": [{"answer": answer, "valid": False}] * 99}, fmt, [0, 0])
+        with tempfile.TemporaryDirectory() as tmp:
+            def record(name, fmt):
+                f = Path(tmp) / name
+                f.parent.mkdir(exist_ok=True)
+                f.write_text(json.dumps({"messages": [{"role": "user", "content":
+                                                       P.action_format_line("|", 5, fmt)}]}) + "\n")
+                return f
+
+            f = record("lf/trajectory_train.jsonl", "json_delta")
+            chain = SimpleNamespace(sft_dir=Path(tmp), lf_dir=lambda g: Path(tmp) / "lf", sft_groups=lambda: groups)
+            groups = {"g": "lf/trajectory_train.jsonl"}
+            self.assertEqual(TC.Chain.sft_format_example(chain), "json_delta")
+            record("other.jsonl", "json_delta_think")
+            for wrong in ("no_such_file.jsonl", "other.jsonl"):
+                groups = {"g": wrong}
+                self.assertRaises(TC.ChainError, TC.Chain.sft_format_example, chain)
+            self.assertRaises(SystemExit, sft_task_ids, f)  # no ids beside it: never an empty overlap check
+            f.with_name("trajectory_train.ids.json").write_text('["t1"]')
+            self.assertEqual(sft_task_ids(f), {"t1"})
+
+    def test_unreadable_share(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from data_gen.interiorgs_v10.train_chain import ChainError, unreadable_share
+
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "results.jsonl"
+            f.write_text("\n".join(json.dumps({"trajectory": [{"valid": v} for v in vs]}) for vs in ([True] * 3, [False])))
+            self.assertEqual(unreadable_share(Path(tmp)), 0.25)
+            f.write_text(json.dumps({"success": True}))
+            self.assertRaises(ChainError, unreadable_share, Path(tmp))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -893,6 +893,7 @@ def cmd_run(args: argparse.Namespace) -> None:  # pragma: no cover - needs a GPU
             if (out / "results.jsonl").exists() else set())
     samples = list(range(int(args.samples))) if sampled else [None]
     errors_in_a_row = 0
+    answers = [0, 0]
     with open(out / "results.jsonl", "a") as f:
         for i in range(n):
             for k in samples:
@@ -909,11 +910,27 @@ def cmd_run(args: argparse.Namespace) -> None:  # pragma: no cover - needs a GPU
                         row["sample"] = k
                 f.write(json.dumps(row) + "\n")
                 f.flush()
+                stop_on_other_format(row, cfg.get("prompt_format_example"), answers)
                 errors_in_a_row = errors_in_a_row + 1 if "error" in row else 0
                 if critic and errors_in_a_row >= CRITIC_PROBE_MAX_ERRORS_IN_A_ROW:  # a systematic fault: no done.json
                     raise SystemExit(f"--critic-probe: {errors_in_a_row} episodes in a row ended in an error (last: "
                                      f"{row['error']}); stopped without done.json")
     (out / "done.json").write_text(json.dumps({"episodes": n * len(samples), "seconds": round(time.time() - t0, 1)}))
+
+
+def stop_on_other_format(row: Dict[str, Any], fmt: Optional[str], seen: List[int], least: int = 50) -> None:
+    """2026-12-28: a run whose model answers in the other kind of format (continuous JSON under action names, or the
+    reverse) was started with the wrong --format-example and would end at 0% without an error: it stops.  ``seen``:
+    [answers so far, unreadable ones in the other format], updated here."""
+    from vagen.envs.active_spatial.delta_action import is_delta_format
+
+    other = "<action>" if is_delta_format(fmt) else '"forward_m"'
+    for turn in row.get("trajectory") or []:
+        seen[0] += 1
+        seen[1] += not turn.get("valid", True) and other in str(turn.get("answer") or "")
+    if seen[0] >= least and seen[1] > 0.5 * seen[0]:
+        raise SystemExit(f"{seen[1]} of the first {seen[0]} answers are unreadable and contain {other}: the model was "
+                         f"trained with another --format-example than {fmt!r}; stopped without done.json")
 
 
 def model_record(args: argparse.Namespace, cfg: Dict[str, Any], switches: Dict[str, Any], sampled: bool,

@@ -66,6 +66,8 @@ SUSPENDED for a few seconds and then puts them back (10-27 14:43 and 15:50 on zo
 job counts as ended at once, is deleted and resubmitted, and loses its place in the queue and one of its retries.
 
 Qwen3 main line (the user's decision 99 of 2026-11-01; two guards, off unless given): plan "rl"."guards"
+"entropy_rise_max" (2026-12-28, the continuous action; the same window) stops a run whose actor entropy is more than
+that above the mean of its updates 1-3 in each of the last entropy_window updates after them;
 "entropy_max" (with "entropy_window", default 5) stops a run whose actor entropy is above entropy_max in each of the
 last entropy_window updates (the user's line: 0.3 in 5); "vision_token_crashes" (N) is the user's rule 91 of
 2026-10-29: a run whose trainer ends N times in a row (the user's 2) with the Qwen3-VL image-token crash
@@ -433,6 +435,16 @@ def guard_reason(log_text: str, guards: Dict[str, Any]) -> Optional[str]:
         if len(ent) >= ew and all(v > float(ent_max) for _, v in ent):
             return (f"entropy above {ent_max} in each of updates {ent[0][0]}-{ent[-1][0]} ("
                     + ", ".join(f"{v:.3f}" for _, v in ent) + ")")
+    rise_max = guards.get("entropy_rise_max")  # the user's decision of 2026-12-28 (continuous action); off unless given
+    if rise_max is not None:
+        ew = int(guards.get("entropy_window", 5))
+        ent = [(s, per[s]["actor/entropy"]) for s in steps if "actor/entropy" in per[s]]
+        first, later = [v for s, v in ent if s <= 3], [(s, v) for s, v in ent if s > 3][-ew:]
+        if len(first) == 3 and len(later) >= ew:
+            base = sum(first) / 3
+            if all(v > base + float(rise_max) for _, v in later):
+                return (f"entropy more than {rise_max} above its start ({base:.3f}, mean of updates 1-3) in each of "
+                        f"updates {later[0][0]}-{later[-1][0]} (" + ", ".join(f"{v:.3f}" for _, v in later) + ")")
     return None
 
 
@@ -743,6 +755,15 @@ def success_rate(results: Path) -> Optional[float]:
 
     rows = [json.loads(l) for l in (results / "results.jsonl").read_text().splitlines() if l.strip()]
     return float(metrics(rows)["success"]) if rows else None
+
+
+def unreadable_share(results: Path) -> float:
+    """The share of the answers of an evaluation result folder that the env could not read (accept_summary's)."""
+    rows = [json.loads(l) for l in (results / "results.jsonl").read_text().splitlines() if l.strip()]
+    turns = [t for r in rows if "error" not in r for t in (r.get("trajectory") or [])]
+    if not turns:
+        raise ChainError(f"{results} records no turns: the share of unreadable answers is unknown")
+    return sum(not t.get("valid", True) for t in turns) / len(turns)
 
 
 def external_renderer(run_dir: Path) -> Optional[Dict[str, Any]]:
@@ -1677,6 +1698,11 @@ class Chain:
         found = sft_format_examples(paths) if paths else []
         if len(found) > 1:
             raise ChainError(f"the SFT groups show different format examples: {found}")
+        # 2026-12-28: a folder that trains in a continuous format decides; the groups' files must show the same one
+        lf = [self.lf_dir(g) / "trajectory_train.jsonl" for g in self.sft_groups()]
+        delta = [f for f in sft_format_examples([p for p in lf if p.is_file()]) if f.startswith("json_delta")]
+        if delta and delta != found:
+            raise ChainError(f"the SFT folders train in the format {delta}, the plan's sft_groups files show {found}")
         return found[0] if found else None
 
     def sft_eval(self) -> None:
@@ -1716,11 +1742,18 @@ class Chain:
         scores = {n: success_rate(sets[select_by] / n) for n in order}
         if any(v is None for v in scores.values()):
             raise ChainError("missing validation results for " + ", ".join(n for n, v in scores.items() if v is None))
-        best = pick_best(scores, order)
+        limit = self.plan.get("sft_pick_max_unreadable")  # 2026-12-28 (continuous action); absent: every epoch counts
+        shares = {} if limit is None else {n: unreadable_share(sets[select_by] / n) for n in order}
+        readable = [n for n in order if limit is None or shares[n] <= float(limit)]
+        if not readable:
+            raise ChainError(f"no epoch keeps the unreadable answers at or under {limit}: "
+                             + ", ".join(f"{n} {v:.4f}" for n, v in shares.items()))
+        best = pick_best({n: scores[n] for n in readable}, readable)
         others = {s: {n: success_rate(d / n) for n in order} for s, d in sets.items()
                   if s != select_by and (not self.plan.get("sft_eval_sets") or s in self.plan["sft_eval_sets"])}
         self.mark("pick_sft", decision={"select_by": select_by, "scores": scores, "best": best,
-                                        "model": candidates[best], "other_sets": others})
+                                        "model": candidates[best], "other_sets": others,
+                                        **({} if limit is None else {"max_unreadable": limit, "unreadable": shares})})
 
     def qa_env(self, run: Dict[str, Any]) -> bool:
         """The QA RL pilot (2026-11-03): a run on P0 questions (plan rl "env": "p0_qa"), without a render service."""

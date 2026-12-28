@@ -693,6 +693,7 @@ def make_records(out: Path, source: Path, scenes_root: str, train_yaml: Path, wo
               "dropped_examples": [{k: r.get(k) for k in ("task_id", "why", "error")} for r in recs if r["why"]][:20],
               "share_kept_by_family": {f: round(good[f] / tasks[f], 4) for f in families},
               "low_info_turns": sum(r.get("low_info", 0) for r in kept), "think_words": quantiles(words),
+              "start_not_free": sum(not p.get("start_free", True) for p in plans),
               "formats": list(formats), "fake_frames": fake, "seconds": round(time.time() - t0, 1)}
     (out / "records_report.json").write_text(json.dumps(report, indent=1))
     return report
@@ -767,6 +768,7 @@ def release(records: Dict[str, Any], replayed: Dict[str, Any], formats: Sequence
         "every_record_replays_and_succeeds_at_its_last_turn": all(
             replayed[f]["records"] == replayed[f]["identical"] == records["kept"] for f in formats),
         "train_demos_at_least_9000": records["kept_by_split"].get("train", 0) >= MIN_TRAIN,
+        "every_start_pose_is_free": records["start_not_free"] == 0,
         "every_family_keeps_85_percent": min(records["share_kept_by_family"].values()) >= MIN_FAMILY_SHARE,
         "real_pictures": not records["fake_frames"]}
     return {"conditions": conditions, "released": all(conditions.values())}

@@ -726,10 +726,27 @@ def sft_format_examples(paths: Sequence[Path], max_actions: int = 5, action_sep:
             line = fh.readline()
         if not line.strip():
             continue
-        turns = json.loads(line).get("conversations") or []
+        record = json.loads(line)
+        turns = record.get("conversations") or []
         text = next((str(t.get("content", "")) for t in turns if t.get("role") == "user"), "")
         found |= {f for f in P.FORMAT_EXAMPLES if P.action_format_line(action_sep, max_actions, f) in text}
+        if not turns:  # 2026-12-28: delta_demos writes LLaMA-Factory records ("messages"), only in its own formats
+            text = next((str(t.get("content", "")) for t in record.get("messages") or [] if t.get("role") == "user"), "")
+            found |= {f for f in P.DELTA_FORMATS if P.action_format_line(action_sep, max_actions, f) in text}
     return sorted(found)
+
+
+def sft_task_ids(path: Path) -> set:
+    """The tasks of an SFT file: each record's source_task_id; for the records of delta_demos (2026-12-28: only
+    "messages" and "images") the ids file written beside them, one id per record."""
+    records = _jsonl(path)
+    if records and all("source_task_id" not in r and "messages" in r for r in records):
+        beside = path.with_name(path.stem + ".ids.json")
+        ids = json.loads(beside.read_text()) if beside.is_file() else []
+        if len(ids) != len(records):
+            raise SystemExit(f"{path}: {len(records)} records without task ids, {len(ids)} ids in {beside.name}")
+        return set(ids)
+    return {r["source_task_id"] for r in records}
 
 
 def with_format_example(policy: Dict[str, Any], format_example: str) -> Dict[str, Any]:
@@ -1197,7 +1214,7 @@ def cmd_rl_config(args: argparse.Namespace) -> None:
     # the checks of the rule: no train task in the SFT conversations, none flagged by the depth check
     sft_ids = set()
     for path in getattr(args, "sft_trajectories", None) or []:
-        sft_ids |= {r["source_task_id"] for r in _jsonl(Path(path))}
+        sft_ids |= sft_task_ids(Path(path))
     overlap = sorted(r["task_id"] for r in parts["train"] if r["task_id"] in sft_ids)
     if overlap:
         raise SystemExit(f"{len(overlap)} RL train tasks are in the SFT conversations (e.g. {overlap[:3]}): RL must "

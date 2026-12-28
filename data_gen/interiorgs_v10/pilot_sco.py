@@ -56,7 +56,7 @@ def prepare(pilot: Path, gs_root: str, command: str = "pilot render") -> None:
     launch.write_text(f"""#!/usr/bin/env bash
 set -euo pipefail
 PILOT={pilot}
-OWNER=$(stat -c %u:%g "$PILOT/frames.jsonl")
+OWNER=$(stat -c %u:%g "$PILOT/frames.jsonl" 2>/dev/null || stat -c %u:%g "$PILOT")
 trap 'chown -R "$OWNER" "$PILOT" 2>/dev/null || true' EXIT
 SRC=$PILOT/job/src
 mkdir -p "$SRC" "$PILOT/job/logs"
@@ -80,7 +80,7 @@ $RUNTIME_ENV/bin/python -m data_gen.interiorgs_v10.{command} --pilot "$PILOT" --
     print(json.dumps({"launch": str(launch)}))
 
 
-def submit(pilot: Path) -> None:
+def submit(pilot: Path, pool: str = POOL, priority: str = "HIGHEST") -> None:
     job = pilot / "job"
     receipt = job / "submission.json"
     if receipt.exists():
@@ -88,8 +88,8 @@ def submit(pilot: Path) -> None:
         return
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=job, check=True)
     name = "interiorgs-v10-pilot-render-" + pilot.name.replace("_", "-")[-40:]
-    command = [SCO, "acp", "jobs", "create", "--workspace-name=aigc", f"--aec2-name={POOL}",
-               f"--job-name={name}", "--priority=HIGHEST", "--quota-type=reserved",
+    command = [SCO, "acp", "jobs", "create", "--workspace-name=aigc", f"--aec2-name={pool}",
+               f"--job-name={name}", f"--priority={priority}", "--quota-type=reserved",
                f"--container-image-url={IMAGE}", f"--storage-mount={MOUNT}", "--training-framework=pytorch",
                "--worker-nodes=1", f"--worker-spec={WORKER_SPEC}", f"--command=bash {job}/launch.sh"]
     (job / "submission_intent.json").write_text(json.dumps({"utc": now(), "command": command}, indent=1))
@@ -147,13 +147,15 @@ def main() -> None:
     ap.add_argument("--gs-root", default=None)
     ap.add_argument("--command", default="pilot render",
                     help="module and subcommand the job runs (default: render the frames of frames.jsonl)")
+    ap.add_argument("--pool", choices=("zoetrope", "h800"), default=POOL, help="submit: the resource pool")
+    ap.add_argument("--priority", choices=("HIGHEST", "HIGH", "NORMAL"), default="HIGHEST")
     args = ap.parse_args()
     if args.action == "prepare":
         if not args.gs_root:
             raise SystemExit("--gs-root is required for prepare")
         prepare(args.pilot.resolve(), args.gs_root, args.command)
     elif args.action == "submit":
-        submit(args.pilot.resolve())
+        submit(args.pilot.resolve(), args.pool, args.priority)
     elif args.action == "status":
         status(args.pilot.resolve())
     elif args.action == "stop":

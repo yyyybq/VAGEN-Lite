@@ -19,9 +19,11 @@ from vagen.envs.active_spatial.delta_action import Triple
 
 SINGULAR_S = {"mattress", "pos", "pass", "glass", "canvas", "bus", "dress", "chess", "cactus", "press"}
 MIN_WORDS = 40  # a shorter text also says what the task asks for
-IN_PICTURE = 0.05  # share of the object's box inside the frame below which it counts as not in the picture
-WHOLE = 0.95
-SEEN_FACE = 0.15  # share of the best face that must be free for the object to count as seen
+# An object's state is read from sample points on the sides of its box that face the camera, each weighted by the solid
+# angle it takes: how much of it lies inside the frame, and how much of that part something else covers.
+OUT, WHOLE = 0.02, 0.95  # share inside the frame: at most OUT = not in the picture, at least WHOLE = all of it
+COVERED, FREE = 0.85, 0.1  # share of the part inside the frame that is covered: hidden from COVERED, whole up to FREE
+SIDE_SAMPLES = 12  # sample points per side of the box, each way
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +99,41 @@ def move_words(v: Triple) -> str:
 # ---------------------------------------------------------------------------
 # facts
 # ---------------------------------------------------------------------------
+def shown(c2w: np.ndarray, obj: Dict[str, Any], occ: Any, K: np.ndarray, width: int, height: int) -> Dict[str, float]:
+    """How much of the object's camera-facing sides is inside the frame, how much of that is covered by any other
+    thing, and the direction (degrees to the left) of the middle of what can be seen."""
+    from vagen.envs.active_spatial import target_visibility as TV
+
+    eye, R = np.asarray(c2w, float)[:3, 3], np.asarray(c2w, float)[:3, :3]
+    geom = TV.FaceGeometry(obj["bbox_min"], obj["bbox_max"], SIDE_SAMPLES)
+    normal = geom.normals[geom.face_index]
+    rel = geom.points - eye
+    towards = -np.sum(rel * normal, axis=1)
+    weight = np.where(towards > 0, towards * geom.areas[geom.face_index] /
+                      np.maximum(np.linalg.norm(rel, axis=1), 0.05) ** 3, 0.0)
+    cam = rel @ R
+    z = np.maximum(cam[:, 2], TV.MIN_DEPTH_M)
+    u, v = K[0, 0] * cam[:, 0] / z + K[0, 2], K[1, 1] * cam[:, 1] / z + K[1, 2]
+    framed = (cam[:, 2] > TV.MIN_DEPTH_M) & (u >= 0) & (u <= width) & (v >= 0) & (v <= height)
+    blocked = TV.blocked_mask(occ, eye[None], geom.points, geom.lo, geom.hi,
+                              exclude_ids=(str(obj.get("id", obj.get("ins_id", ""))),))[0]
+    total, inside, seen = float(weight.sum()), float(weight[framed].sum()), weight * (framed & ~blocked)
+    middle = (seen[:, None] * cam).sum(axis=0) if seen.sum() > 0 else None
+    return {"framed": inside / total if total > 0 else 0.0,
+            "covered": 1.0 - float(seen.sum()) / inside if inside > 0 else 0.0,
+            "bearing": math.degrees(math.atan2(-middle[0], middle[2])) if middle is not None else None}
+
+
+def state_of(framed: float, covered: float, inside: float, clear: bool) -> str:
+    """out (not in the picture) / hidden / whole / part.  ``inside``: the judge's share of the box inside the frame;
+    ``clear``: the judge counts the object as clearly visible, so it is never called out or hidden."""
+    if framed <= OUT and not clear:
+        return "out"
+    if covered >= COVERED and not clear:
+        return "hidden"
+    return "whole" if framed >= WHOLE and inside >= WHOLE and covered <= FREE else "part"
+
+
 class View:
     """What one pose shows of the task's objects, and which requirements are met there."""
 
@@ -115,21 +152,20 @@ class View:
             proj = ctx.project(obj)
             inside = float(proj["inside_fraction"]) if proj.get("visible") else 0.0
             face = TV.object_visibility(c2w, obj, occ, K, width, height)
-            hidden = (float(self.metric.get("target_hidden_fraction") or 0.0)
-                      if row["task_type"] == "occlusion_alignment" and letter == "a" else None)
+            view = shown(c2w, obj, occ, K, width, height)
+            # the task's own reading of "behind b" (occlusion tasks), for the object that should be hidden
+            behind = (row["task_type"] == "occlusion_alignment" and letter == "a"
+                      and view["framed"] > OUT and float(self.metric.get("target_hidden_fraction") or 0.0) >= COVERED)
             centre = np.asarray(obj["center"], float)[:3] - np.asarray(c2w, float)[:3, 3]
             right, forward = float(centre @ c2w[:3, 0]), float(centre @ c2w[:3, 2])
-            if inside < IN_PICTURE:
-                state = "out"
-            elif hidden is not None:
-                state = "hidden" if hidden >= 0.85 else "part" if hidden >= 0.1 or inside < WHOLE else "whole"
-            elif face["visible_fraction"] < SEEN_FACE:
-                state = "hidden"
-            else:
-                state = "whole" if inside >= WHOLE and face["visible"] else "part"
+            state = "hidden" if behind else state_of(view["framed"], view["covered"], inside, bool(face["visible"]))
+            bearing = math.degrees(math.atan2(-right, forward))
+            half = math.degrees(math.atan2(width / 2.0, float(K[0, 0])))
+            if state == "part" and abs(bearing) > half and view["bearing"] is not None:
+                bearing = view["bearing"]  # its middle is outside the picture: say where the part in it is
             self.objects[letter] = {
-                "state": state, "inside": inside, "clear": bool(face["visible"]), "bearing":
-                math.degrees(math.atan2(-right, forward)), "distance":
+                "state": state, "inside": inside, "framed": view["framed"], "covered": view["covered"],
+                "behind": behind, "clear": bool(face["visible"]), "bearing": bearing, "distance":
                 footprint_distance(float(c2w[0, 3]), float(c2w[1, 3]), obj),
                 "height": float(proj.get("height_px") or 0.0) / float(ctx.height)}
 
@@ -178,9 +214,9 @@ def unmet(row: Dict[str, Any], V: View, T: Dict[str, Thing]) -> List[str]:
             continue
         elif o["state"] == "hidden":
             out.append(f"something blocks my view of {t.name}")
-        elif fam == "fov_inclusion" and o["inside"] < WHOLE:
+        elif fam == "fov_inclusion" and min(o["inside"], o["framed"]) < WHOLE:
             out.append(f"{t.name} {t.be()} cut off at the edge of the picture")
-        elif o["inside"] < 0.5:
+        elif o["framed"] < 0.5:
             out.append(f"most of {t.name} {t.be()} outside the picture")
         elif not o["clear"]:
             out.append(f"{t.name} cannot be seen clearly enough yet")
@@ -228,7 +264,7 @@ def seen_sentence(t: Thing, o: Dict[str, Any], behind: Optional[Thing], rng: ran
         return rng.choice([f"{n} {be} not in the picture.", f"I do not see {n}: {t.it()} {be} not in the picture.",
                            f"{n} {be} not in the picture from here.", f"{n} {be} not in the current picture."])
     if o["state"] == "hidden":
-        if behind is not None:
+        if behind is not None and o["behind"]:
             return rng.choice([f"{n} {be} hidden behind {behind.name}.", f"I cannot see {n}: {behind.name} "
                                f"{behind.verb('covers', 'cover')} {'them' if t.many else 'it'}."])
         return rng.choice([f"I cannot see {n}: something is in front of {'them' if t.many else 'it'}.",
@@ -263,7 +299,7 @@ def expected(row: Dict[str, Any], now: View, then: View, T: Dict[str, Thing]) ->
         elif was == "part" and will == "whole" and not occluded:
             notes.append((0, f"{t.name} should be completely visible"))
         elif will == "hidden" and was in ("whole", "part"):
-            notes.append((0 if occluded else 1, f"{t.name} should be behind {T['b'].name}" if occluded else
+            notes.append((0 if occluded else 1, f"{t.name} should be behind {T['b'].name}" if b["behind"] else
                           f"{t.name} should be out of sight for the moment"))
         elif will in ("whole", "part") and was in ("whole", "part"):
             if b["height"] > 1.15 * a["height"]:
