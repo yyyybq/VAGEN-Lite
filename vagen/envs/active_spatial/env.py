@@ -63,6 +63,7 @@ from .utils import (
 from .spatial_potential_field import SpatialPotentialField, ScoreResult, create_potential_field
 from .collision_detector import CollisionDetector, CollisionResult, create_collision_detector
 from .visibility_checker import VisibilityChecker, VisibilityResult, create_visibility_checker
+from .delta_action import delta_feedback, displaced, is_delta_format, parse_answer, run_delta
 from .canonical_camera import CANONICAL_CAMERA_H1_RESIZE_V1, build_canonical_camera
 from .canonical_task_metrics import score_canonical_task, uses_canonical_backend
 from .target_visibility import OccluderSet, new_milestones, score_with_visibility
@@ -258,6 +259,7 @@ class ActiveSpatialEnv(BaseEnv):
         self.episode_done: bool = False
         self.camera_intrinsics: Optional[np.ndarray] = None
         self._current_step = 0
+        self._units_used = 0.0  # the continuous action: units spent so far (delta_action)
         self._max_episode_steps = config.max_episode_steps
         self._episode_start_time = 0
         self.total_reward = 0
@@ -387,6 +389,8 @@ class ActiveSpatialEnv(BaseEnv):
         """Default parse function for action parsing; with the config's lenient_parse (round 12 freeze, the user's
         3.1.2) an answer the strict reading finds no action in is read leniently (utils.lenient_actions), and the
         result names the rule that read it ("lenient_read")."""
+        if self._delta_answers():  # the continuous action (2026-12-28): one JSON move per answer
+            return parse_answer(response)
         rst = ActiveSpatialEnv._strict_parse_func(self, response, **kwargs)
         if rst["actions"] or not bool(getattr(getattr(self, "config", None), "lenient_parse", False)):
             return rst
@@ -398,6 +402,71 @@ class ActiveSpatialEnv(BaseEnv):
         return dict(rst, format_correct=True, actions=names[: kwargs.get("max_actions", 5)], parse_error="",
                     missing_action_tag=False, empty_action_body=False, unknown_action_name=False,
                     lenient_read=rule)
+
+    def _delta_answers(self) -> bool:
+        """Answers are the continuous action's JSON moves (config prompt_format_example json_delta*)."""
+        return is_delta_format(getattr(getattr(self, "config", None), "prompt_format_example", ""))
+
+    def _play_delta_turn(self, values, metrics: Dict[str, Any],
+                         info: Dict[str, Any]) -> Tuple[bool, List[CollisionResult], str]:
+        """The continuous action's turn (delta_action.run_delta): (done, collisions, feedback text).  The rewards and
+        the endings are the old actions' ones: a collision once per turn, success checked at the turn's end pose only,
+        the episode over when its units are used up."""
+        check = None
+        if self.collision_detector is not None and self.config.enable_collision_detection:
+            check = lambda position, previous: self.collision_detector.check_collision(  # noqa: E731
+                position=position, previous_position=previous)
+        limit = float(self._max_episode_steps)
+        run = run_delta(values, self.view_engine.get_pose(), float(self.config.max_actions_per_step),
+                        limit - self._units_used, float(self.config.step_translation),
+                        float(self.config.step_rotation_deg), check)
+        self.view_engine.reset(displaced(self.view_engine.get_pose(), run.executed))
+        self._units_used += run.charged
+        used_up = self._units_used >= limit - 1e-6
+        # whole units, for everything that counts primitive steps (12 only when the episode's units are used up)
+        self._current_step = (int(self._max_episode_steps) if used_up else
+                              min(int(self._max_episode_steps) - 1, int(np.ceil(self._units_used - 1e-6))))
+        info["delta_run"] = dict(run.as_dict(), units_used=round(self._units_used, 6))
+        collisions: List[CollisionResult] = []
+        blocked_by = ""
+        if run.blocked is not None:
+            hit = run.blocked
+            collisions.append(hit)
+            blocked_by = collision_text(hit)
+            self.collision_count += 1
+            self.consecutive_collision_count += 1
+            self.max_consecutive_collision_count = max(self.max_consecutive_collision_count,
+                                                       self.consecutive_collision_count)
+            self.last_collision_result = hit
+            self.reward += self.config.collision_penalty
+            self._reward_trace.record("collision", raw=1.0, scale=self.config.collision_penalty,
+                                      details={"last_collision_type": hit.collision_type})
+        else:
+            self.consecutive_collision_count = 0
+        feedback = delta_feedback(run, blocked_by)
+        done = False
+        canonical_metric = self._calculate_canonical_metric()
+        if canonical_metric is None:
+            raise RuntimeError("the continuous action needs a task row with the env's own success rule")
+        if bool(canonical_metric["success"]):
+            done = True
+            terminal_score = _canonical_shaping_score(canonical_metric)
+            self.reward += self.config.success_reward
+            self._reward_trace.record("success", raw=1.0, scale=self.config.success_reward)
+            metrics["traj_metrics"]["success"] = True
+            self.success_by_auto = True
+            info["canonical_task_metric"] = canonical_metric
+            info["final_score"] = terminal_score
+            info["auto_terminated"] = True
+            self.final_score = float(terminal_score)
+        elif used_up:
+            done = True
+            info["truncated_max_primitive_steps"] = True
+            info["canonical_task_metric"] = canonical_metric
+            self.final_score = float(self._calculate_current_score())
+        if done:
+            self.episode_done = True
+        return done, collisions, feedback
 
     def _invalid_penalty(self) -> float:
         """The penalty of an unreadable answer: the config's invalid_penalty_override when set (round 12 freeze, the
@@ -552,6 +621,7 @@ class ActiveSpatialEnv(BaseEnv):
         # Reset episode state
         self.episode_done = False
         self._current_step = 0
+        self._units_used = 0.0
         self._episode_start_time = time.time()
         self.total_reward = 0
         self.reward = 0
@@ -1026,6 +1096,7 @@ class ActiveSpatialEnv(BaseEnv):
         # Track collisions in this step
         step_collisions = []
         collision_suffix = ""
+        delta_text = ""  # the continuous action's feedback
         turn_moves: List[str] = []  # movement/rotation actions attempted this turn, in order
         turn_blocked: List[Tuple[str, Any]] = []  # (action, collision) for the blocked ones
         footprint_blocks = 0  # experiment 3A: turns of this step blocked by the robot-base footprint
@@ -1033,6 +1104,9 @@ class ActiveSpatialEnv(BaseEnv):
         # Execute parsed actions (strict or fallback). Strictness only affects format reward.
         if action_executable:
             self.consecutive_invalid_count = 0  # Reset when actions can be executed
+            if rst.get("delta") is not None:  # the continuous action: one move, no list of names to play
+                done, step_collisions, delta_text = self._play_delta_turn(rst["delta"], metrics, info)
+                action_list = []
             for action in action_list:
                 action_lower = action.lower()
                 
@@ -1355,7 +1429,9 @@ class ActiveSpatialEnv(BaseEnv):
         info["consecutive_collision_count"] = self.consecutive_collision_count
         
         # Build env_feedback with collision info
-        if turn_blocked and getattr(self.config, "collision_feedback_detail", False):
+        if delta_text:
+            env_feedback = delta_text
+        elif turn_blocked and getattr(self.config, "collision_feedback_detail", False):
             # round 9 switch: say how many of the turn's moves were executed and which ones were blocked
             env_feedback = collision_feedback(turn_moves, [(a, collision_text(cr)) for a, cr in turn_blocked])
         elif metrics["turn_metrics"]["action_is_effective"]:

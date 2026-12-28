@@ -883,6 +883,9 @@ def eval_options_for(options: Sequence[str], format_example: Optional[str], leni
         opts.append("--lenient-parse")
     if "--format-example" in opts:
         given = opts[opts.index("--format-example") + 1]
+        if not format_example and given.startswith("json_delta"):  # 2026-12-28: never on trust, a wrong format is 0%
+            raise ChainError(f"the evaluation options give --format-example {given}, but the model's training text "
+                             "shows no known answer format")
         if format_example and given != format_example:
             raise ChainError(f"the evaluation options give --format-example {given}, the model trained with "
                              f"{format_example}")

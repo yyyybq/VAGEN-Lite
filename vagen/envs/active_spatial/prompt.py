@@ -1,6 +1,8 @@
 # Active Spatial Intelligence Environment Prompts
 # This file defines system prompts and format configurations for the active spatial navigation task.
 
+from .delta_action import DELTA_FORMATS
+
 FORMAT_CONFIGS = {
     "free_think": {
         "description": "You should first give your thought process, and then your answer.",
@@ -39,11 +41,33 @@ FORMAT_CONFIGS = {
 # RL runs copied those names into their answers (cluster_runs/FORMAT_DRIFT_R12.md).  "action_names" shows real
 # action names, <action>move_forward|turn_left|</action> (move_forward alone when one action is allowed per step);
 # both exist in every action space.  The system prompt's "Response format" line shows the same.
-FORMAT_EXAMPLES = ("placeholder", "action_names")
+FORMAT_EXAMPLES = ("placeholder", "action_names", *DELTA_FORMATS)
+# The continuous action (2026-12-28, delta_action.py): one move per answer, a JSON fence with three real numbers.
+# json_delta: the fence only; json_delta_think: a short description first, then the fence.  The numbers shown are not
+# multiples of the old steps.
+DELTA_FORMAT_LINES = {
+    "json_delta": ('Respond with only the move:\n```json\n{"forward_m": 0.45, "right_m": -0.2, "yaw_deg": 35}\n```'),
+    "json_delta_think": ('Respond with a short description, then the move:\nWhat you see, what is still missing, and what '
+                         'this move does.\n```json\n{"forward_m": 0.45, "right_m": -0.2, "yaw_deg": 35}\n```'),
+}
+DELTA_EXAMPLES = {
+    "json_delta": '```json\n{"forward_m": 0.72, "right_m": 0.15, "yaw_deg": -12}\n```',
+    "json_delta_think": ('The chair is about 3 m away, roughly 10 degrees to the right, and fully visible. It is still '
+                         'too small in the view. I will move closer and turn slightly to the right; it should then be '
+                         'larger and near the center.\n'
+                         '```json\n{"forward_m": 0.72, "right_m": 0.15, "yaw_deg": -12}\n```'),
+}
+DELTA_DESCRIPTIONS = {
+    "json_delta": "You should provide only your move.",
+    "json_delta_think": ("You should first describe in a few sentences what you see, which requirement is not met yet "
+                         "and what this move will do, and then provide your move."),
+}
 
 
 def action_format_line(action_sep: str = "|", max_actions: int = 5, format_example: str = "placeholder") -> str:
     """The format line of the action tags for the format example setting."""
+    if format_example in DELTA_FORMAT_LINES:
+        return DELTA_FORMAT_LINES[format_example]
     if format_example == "placeholder":
         return f"<action>action1{action_sep}action2{action_sep}...{action_sep}</action>"
     if format_example != "action_names":
@@ -131,15 +155,17 @@ def _actual_reward_lines(kwargs) -> str:
         return float(kwargs.get(key, default))
 
     lines = []
+    delta = str(kwargs.get("format_example", "placeholder")) in DELTA_FORMATS
     n_invalid = int(kwargs.get("max_consecutive_invalid_actions", 3))
-    lines.append(f"- Invalid format (no action can be read): {num('invalid_format_penalty', -0.1):g}"
+    lines.append(f"- Invalid format (no {'move' if delta else 'action'} can be read): {num('invalid_format_penalty', -0.1):g}"
                  + (f"; {n_invalid} in a row end the episode" if n_invalid > 0 else ""))
     if num("format_reward", 0.0) > 0.0:
         lines.append(f"- Format correct: +{num('format_reward', 0.0):g}")
     if kwargs.get("enable_step_penalty", True) and num("step_penalty", -0.01) != 0.0:
         lines.append(f"- Each response (step): {num('step_penalty', -0.01):g}")
     n_blocked = int(kwargs.get("max_consecutive_collisions", 3))
-    lines.append(f"- Each blocked move (the camera stays where it was): {num('collision_penalty', -0.15):g}"
+    where = "stops before the obstacle" if delta else "stays where it was"
+    lines.append(f"- Each blocked move (the camera {where}): {num('collision_penalty', -0.15):g}"
                  + (f"; {n_blocked} blocked moves in a row end the episode "
                     f"({num('consecutive_collision_penalty', -0.5):g} more)" if n_blocked > 0 else ""))
     if kwargs.get("enable_low_info_frame_check", True):
@@ -151,11 +177,65 @@ def _actual_reward_lines(kwargs) -> str:
     return "\n".join(lines)
 
 
+def delta_system_prompt(**kwargs):
+    """The system prompt of the continuous action (2026-12-28): the old prompt with the actions, the step sizes, the
+    format and the hints about action names replaced; the task, the rewards and the strategy text say the same."""
+    fmt = str(kwargs["format_example"])
+    if kwargs.get("format") != "no_think" or str(kwargs.get("reward_text", "legacy")) != "actual":
+        raise ValueError("the continuous action needs prompt_format no_think and prompt_reward_text actual, not "
+                         f"{kwargs.get('format')!r} / {kwargs.get('reward_text')!r}")
+    unit_m, unit_deg = float(kwargs["step_translation"]), float(kwargs["step_rotation_deg"])
+    units = int(kwargs["max_actions_per_step"])
+    if str(kwargs.get("task_type", "") or "") == "projective_relations":
+        strategy = (
+            "For projective left/right tasks, left and right describe horizontal ordering in the rendered image; they "
+            "do not map directly to the sign of yaw_deg. When both objects are already visible, first try lateral "
+            "translation (right_m), and rotate only as needed to keep both objects visible. Do not alternate repeated "
+            "inverse turns. If the feedback says a move is blocked, do not repeat it; back off or rotate before "
+            "choosing a different path."
+        )
+    else:
+        strategy = (
+            "For ordinary target-view tasks, rotate to face the relevant object or view direction before translating. "
+            "For relation tasks such as occlusion, follow the task-specific relation: the correct viewpoint may "
+            "require moving around an occluder rather than directly approaching the hidden target."
+        )
+    return f"""You are a spatial navigation agent in a 3D indoor environment. Your task is to navigate a camera to reach a specific target view of an object.
+
+Each response moves the camera once. Give the move as three numbers, relative to the camera at the start of the response:
+- forward_m: meters to move forward (negative: backward)
+- right_m: meters to move to the right (negative: to the left)
+- yaw_deg: degrees to turn to the left (negative: to the right)
+Any real numbers are allowed. The camera moves and turns at the same time along a smooth arc and ends at the position and heading the three numbers describe.
+
+Units: {unit_m:.2f} meters of straight-line displacement or {unit_deg:.1f} degrees of turning count as one unit. You can use up to {units} units per response; a larger move is cut off along its arc.
+
+{DELTA_DESCRIPTIONS[fmt]}
+
+Response format: {DELTA_FORMAT_LINES[fmt]}
+
+Example:
+{DELTA_EXAMPLES[fmt]}
+
+Rewards:
+{_actual_reward_lines(kwargs)}
+
+Hints:
+1. Pay attention to the target object and the requested view (front, back, left, right, etc.)
+2. The requested view is checked where a move ends, not along the way; feedback is provided after each move
+3. Consider both position and orientation when navigating
+4. Look around if you're unsure of the target location
+5. Strategy: {strategy}
+"""
+
+
 def system_prompt(**kwargs):
     """Generate the system prompt for the Active Spatial environment.
 
     ``reward_text``: "legacy" (default, the text R1 and v10 trained with) or "actual" (round 9, next data version:
     the reward terms the env really applies, from the env settings passed in)."""
+    if str(kwargs.get("format_example", "placeholder")) in DELTA_FORMATS:
+        return delta_system_prompt(**kwargs)
     selected_format = kwargs.get("format", "free_think")
     step_translation = kwargs.get("step_translation", 0.1)
     step_rotation_deg = kwargs.get("step_rotation_deg", 5.0)
@@ -348,6 +428,10 @@ def format_prompt_no_think(**kwargs):
     max_actions = kwargs.get("max_actions_per_step", 5)
     action_sep = kwargs.get("action_sep", "|")
     add_example = kwargs.get("add_example", True)
+    if kwargs.get("format_example", "placeholder") in DELTA_FORMATS:  # the continuous action
+        fmt = kwargs["format_example"]
+        prompt = f"{DELTA_FORMAT_LINES[fmt]}\n\nYou can use up to {max_actions} units per response.\n"
+        return prompt + (f"\nExample: {DELTA_EXAMPLES[fmt]}" if add_example else "")
     action_line = action_format_line(action_sep, max_actions, kwargs.get("format_example", "placeholder"))
     
     prompt = f"""Respond with only the action:

@@ -291,6 +291,26 @@ class ActiveSpatialEnvConfig(BaseEnvConfig):
         """Post-initialization validation."""
         if self.history_window_size < 1:
             raise ValueError("history_window_size must be positive")
+        # the answer format rides on prompt_format_example (2026-12-28): an unknown value must not silently fall back
+        # to the old reading (every answer would be unreadable)
+        from .prompt import FORMAT_EXAMPLES
+
+        if self.prompt_format_example not in FORMAT_EXAMPLES:
+            raise ValueError(f"prompt_format_example must be one of {FORMAT_EXAMPLES}, not "
+                             f"{self.prompt_format_example!r}")
+        if self.prompt_format_example in ("json_delta", "json_delta_think"):
+            wrong = [name for name, bad in (
+                ("lenient_parse", bool(self.lenient_parse)), ("enable_explicit_done", bool(self.enable_explicit_done)),
+                ("turn_footprint_radius", getattr(self, "turn_footprint_radius", None) is not None),
+                ("r1_legacy_success", bool(self.r1_legacy_success)),
+                ("collision_invalidate_action", not self.collision_invalidate_action),
+                ("enable_auto_termination", not self.enable_auto_termination),
+                ("max_consecutive_collisions", bool(self.max_consecutive_collisions)),
+                ("prompt_format", self.prompt_format != "no_think"),
+                ("prompt_reward_text", self.prompt_reward_text != "actual"),
+                ("max_actions_per_step", self.max_actions_per_step * self.step_rotation_deg >= 180.0)) if bad]
+            if wrong:
+                raise ValueError(f"the continuous action does not support this setting of {wrong}")
         # Sync legacy render dimensions
         if self.image_width == 512 and self.render_width != 512:
             self.image_width = self.render_width

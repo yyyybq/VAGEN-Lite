@@ -608,6 +608,8 @@ def run_episode(env: Any, policy: Any, index: int, max_turns: int, frames: Optio
             footprint = ({"footprint_blocks": int(tm["turn_footprint_blocks"])} if "turn_footprint_blocks" in tm else {})
             if critic_probe:  # gate 0: the unrounded reward (the probe's returns-to-go are summed from it)
                 probe = {"reward_exact": float(reward), **probe}
+            if step_info.get("delta_run") is not None:  # the continuous action: what was asked, done and charged
+                probe = {"delta": step_info["delta_run"], **probe}
             trajectory.append(dict(seen, answer=text, actions=[str(a) for a in parsed], valid=valid,
                                    collisions=blocked, **footprint, reward=round(float(reward), 4), met=met,
                                    **gate_summary(metric), **probe))
@@ -1054,10 +1056,14 @@ FAMILY_CONDITIONS: Dict[str, Tuple[str, ...]] = {
 VALID_ACTIONS = ("move_forward", "move_backward", "move_left", "move_right", "turn_left", "turn_right")
 
 
-def unreadable_form(answer: str) -> str:
+def unreadable_form(answer: str, delta_answers: bool = False) -> str:
     """Round 12 batch (the user's decision 22): the form of an answer the env could not read: no <action> tag, an
     empty action, the format example copied (action1, action, ...), spaces instead of underscores (turn left), or
     another made-up name; "other" when every name is a real action (e.g. contradictory moves)."""
+    if delta_answers:  # the continuous action (2026-12-28): the parser's own reason
+        from vagen.envs.active_spatial.delta_action import parse_answer
+
+        return str(parse_answer(answer or "")["parse_error"] or "other")
     m = re.search(r"<action>(.*?)</action>", answer or "", re.S)
     if not m:
         return "no_action_tag"
@@ -1074,7 +1080,10 @@ def unreadable_form(answer: str) -> str:
 
 def unreadable_forms(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
     """{form: count} of the unreadable answers (turns not valid) in the recorded trajectories."""
-    forms = Counter(unreadable_form(str(t.get("answer") or "")) for r in rows if "error" not in r
+    # the continuous action's results are told by their executed turns' records (evaluation's trajectory "delta"); one
+    # whose every answer is unreadable has none and is counted with the old names
+    delta = any("delta" in t for r in rows if "error" not in r for t in (r.get("trajectory") or []))
+    forms = Counter(unreadable_form(str(t.get("answer") or ""), delta) for r in rows if "error" not in r
                     for t in (r.get("trajectory") or []) if not t.get("valid", True))
     return dict(forms.most_common())
 
@@ -1247,7 +1256,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     r.add_argument("--max-actions", type=int, default=None, help="action limit per task (template: 12); --max-turns sets the turn limit")
     r.add_argument("--no-collision-end", action="store_true", help="3 blocked moves in a row no longer end the task")
     r.add_argument("--collision-feedback", action="store_true", help="feedback says which moves of the turn were blocked")
-    r.add_argument("--format-example", default=None, choices=["placeholder", "action_names"],
+    r.add_argument("--format-example", default=None, choices=["placeholder", "action_names", "json_delta", "json_delta_think"],
                    help="round 12 freeze: the format line the model trained with (default the template's: placeholder)")
     r.add_argument("--entropy", action="store_true",
                    help="round 12 freeze: record each answer's token entropy (top-20 log-probabilities, after the "

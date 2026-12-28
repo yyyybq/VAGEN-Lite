@@ -1234,6 +1234,8 @@ def cmd_rl_config(args: argparse.Namespace) -> None:
     tcfg = template["envs"][0]["config"]
     sft_formats = sft_format_examples([Path(p) for p in getattr(args, "sft_trajectories", None) or []],
                                       int(tcfg.get("max_actions_per_step", 5)), str(tcfg.get("action_sep", "|")))
+    if fmt.startswith("json_delta") and getattr(args, "sft_trajectories", None) and not sft_formats:
+        raise SystemExit(f"--format-example {fmt}: the SFT conversations show no known answer format")
     if sft_formats and sft_formats != [fmt]:
         raise SystemExit(f"the SFT conversations show the {sft_formats} format example, the RL config would show "
                          f"{fmt!r}: give --format-example {sft_formats[0]} (or the conversations the start model "
@@ -1842,7 +1844,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     c.add_argument("--task-pool", choices=TASK_POOLS, default=None,
                    help="round 11: the train tasks RL takes: formal (rounds 6-10, the default) or reserve (rows from sft-frames "
                         "--include-reserve; the rule since round 11: RL trains on tasks SFT never trained on)")
-    c.add_argument("--format-example", default=None, choices=["placeholder", "action_names"],
+    c.add_argument("--format-example", default=None,
+                   choices=["placeholder", "action_names", "json_delta", "json_delta_think"],
                    help="round 12 freeze: the format line shows placeholder names (action1|action2|...) or real "
                         "action names; default the SFT export's (admission policy), and it must match the SFT "
                         "conversations given with --sft-trajectories")
