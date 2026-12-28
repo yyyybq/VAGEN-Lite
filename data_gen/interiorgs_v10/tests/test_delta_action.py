@@ -185,8 +185,10 @@ class UnitsTest(unittest.TestCase):
             self.assertLessEqual(D.cost(r.executed, 0.3, 20.0), 5.0 + 1e-6)
             self.assertGreater(D.cost(r.executed, 0.3, 20.0), 5.0 - 1e-4)
             arc = D.Arc(v)
-            on = min(np.linalg.norm(np.subtract(arc.at(i / 20000.0), r.executed)) for i in range(20001))
-            self.assertLess(on, 0.05)
+            t = arc.fraction_within(5.0, 0.3, 20.0)
+            np.testing.assert_allclose(arc.at(t), r.executed, atol=1e-9)
+            dense = [arc.at(t * i / 2000.0) for i in range(2001)]  # nothing earlier on the arc is over the limit
+            self.assertLessEqual(max(D.cost(p, 0.3, 20.0) for p in dense), 5.0 + 1e-6)
 
     def test_nothing_left(self):
         r = self.run_free((1.0, 0.0, 0.0), left=0.0)
@@ -276,10 +278,11 @@ class SwitchTest(unittest.TestCase):
                 ActiveSpatialEnvConfig(**dict(ENV, **bad), prompt_format_example="json_delta")
 
     def test_env_and_sft_export_agree(self):
-        export = {"prompt_format": "no_think", "max_actions_per_turn": 5, "system_prompt": dict(S0)}
+        export = {"prompt_format": "no_think", "max_actions_per_turn": 5,
+                  "system_prompt": dict(S0, max_consecutive_collisions=0)}
         for fmt in D.DELTA_FORMATS:
             policy = {"sft": {"export": dict(export, format_example=fmt)}}
-            env = {k: v for k, v in ENV.items() if k not in ("max_consecutive_collisions", "max_episode_steps")}
+            env = dict(ENV)
             for t in ("projective_relations", "occlusion_alignment"):
                 self.assertEqual(TP.env_system_prompt(dict(env, prompt_format_example=fmt), t),
                                  R.protocol_system_prompt(t, policy))
