@@ -1,0 +1,40 @@
+{
+ "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/base",
+ "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/base/sft_unused",
+ "commit": "a859e444",
+ "eval_only": true,
+ "model_type": "qwen3_5",
+ "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+ "job_prefix": "q38-cas",
+ "pool": "h800",
+ "eval_cards": 2,
+ "max_eval_jobs": 8,
+ "retries": 2,
+ "suspended_grace_min": 10,
+ "eval_sets": {
+  "val": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/sets/q38cas_eval_val_v2"
+ },
+ "eval": {
+  "models": {
+   "cadbase": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+    "options": [
+     "--format-example",
+     "json_delta",
+     "--gpu-memory-utilization",
+     "0.9"
+    ]
+   },
+   "catbase": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+    "options": [
+     "--format-example",
+     "json_delta_think",
+     "--gpu-memory-utilization",
+     "0.9"
+    ]
+   }
+  }
+ },
+ "note": "smoke: the untrained 27B on val 413 in both JSON formats (task book 8, step 3)"
+}

@@ -1,0 +1,209 @@
+{
+ "plan": {
+  "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad",
+  "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad",
+  "commit": "a859e444",
+  "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+  "model_type": "qwen3_5",
+  "job_prefix": "q38-cad",
+  "sft_epochs": 10,
+  "sft_groups": {
+   "q38cad": "trajectory_train.jsonl"
+  },
+  "sft_lf_dirs": {
+   "q38cad": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad"
+  },
+  "sft_only": true,
+  "eval_sets": {
+   "val": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_val_v2",
+   "test": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2"
+  },
+  "select_by": "val",
+  "max_eval_jobs": 20,
+  "pool": "h800",
+  "eval_cards": 2,
+  "gpu_log": true,
+  "retries": 2,
+  "suspended_grace_min": 10,
+  "eval": {
+   "options": [
+    "--format-example",
+    "json_delta",
+    "--gpu-memory-utilization",
+    "0.9"
+   ],
+   "extra_sets": {
+    "accept": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_accept_reserve200",
+    "new59": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2_screened_new59"
+   },
+   "variants": [
+    {
+     "suffix": "",
+     "sets": [
+      "test",
+      "new59"
+     ],
+     "options": [
+      "--format-example",
+      "json_delta",
+      "--gpu-memory-utilization",
+      "0.9"
+     ],
+     "models": [
+      "sft_pick"
+     ]
+    },
+    {
+     "suffix": "_s4",
+     "sets": [
+      "accept"
+     ],
+     "models": [
+      "sft_pick"
+     ],
+     "options": [
+      "--samples",
+      "4",
+      "--temperature",
+      "0.8",
+      "--top-p",
+      "0.92",
+      "--entropy",
+      "--format-example",
+      "json_delta",
+      "--gpu-memory-utilization",
+      "0.9"
+     ]
+    }
+   ]
+  },
+  "note": "formal SFT, json_delta (user 2026-12-28; task book 6-8): C0's recipe on the new demos",
+  "startup_retries_separate": true,
+  "record_nodes": true,
+  "sft_pick_max_unreadable": 0.01,
+  "sft_eval_sets": [
+   "val"
+  ]
+ },
+ "steps": {
+  "check_code": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:44:50+00:00",
+   "error": null,
+   "ended_utc": "2026-12-29T04:45:00+00:00"
+  },
+  "render": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:45:00+00:00",
+   "error": null,
+   "note": "SFT data built elsewhere (sft_lf_dirs); nothing to render",
+   "ended_utc": "2026-12-29T04:45:00+00:00"
+  },
+  "sft_data": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:45:00+00:00",
+   "error": null,
+   "lf_dirs": {
+    "q38cad": {
+     "dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad",
+     "epochs": 10,
+     "datasets": "trajectory_train"
+    }
+   },
+   "note": "SFT data built elsewhere (sft_lf_dirs)",
+   "ended_utc": "2026-12-29T04:45:00+00:00"
+  },
+  "sft": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:45:00+00:00",
+   "error": null,
+   "ended_utc": "2026-12-29T11:05:47+00:00"
+  },
+  "sft_eval": {
+   "state": "done",
+   "started_utc": "2026-12-29T11:05:47+00:00",
+   "error": null,
+   "planned": [
+    "val__sft_q38cad_e1",
+    "val__sft_q38cad_e10",
+    "val__sft_q38cad_e2",
+    "val__sft_q38cad_e3",
+    "val__sft_q38cad_e4",
+    "val__sft_q38cad_e5",
+    "val__sft_q38cad_e6",
+    "val__sft_q38cad_e7",
+    "val__sft_q38cad_e8",
+    "val__sft_q38cad_e9"
+   ],
+   "ended_utc": "2026-12-30T02:14:24+00:00"
+  },
+  "pick_sft": {
+   "state": "done",
+   "started_utc": "2026-12-30T02:14:24+00:00",
+   "error": null,
+   "decision": {
+    "select_by": "val",
+    "scores": {
+     "sft_q38cad_e1": 0.2494,
+     "sft_q38cad_e2": 0.3075,
+     "sft_q38cad_e3": 0.3462,
+     "sft_q38cad_e4": 0.276,
+     "sft_q38cad_e5": 0.3196,
+     "sft_q38cad_e6": 0.3414,
+     "sft_q38cad_e7": 0.3366,
+     "sft_q38cad_e8": 0.3123,
+     "sft_q38cad_e9": 0.3293,
+     "sft_q38cad_e10": 0.3245
+    },
+    "best": "sft_q38cad_e3",
+    "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad/model/checkpoint-459",
+    "other_sets": {},
+    "max_unreadable": 0.01,
+    "unreadable": {
+     "sft_q38cad_e1": 0.00025588536335721597,
+     "sft_q38cad_e2": 0.0,
+     "sft_q38cad_e3": 0.0,
+     "sft_q38cad_e4": 0.0,
+     "sft_q38cad_e5": 0.0,
+     "sft_q38cad_e6": 0.00034602076124567473,
+     "sft_q38cad_e7": 0.0,
+     "sft_q38cad_e8": 0.0,
+     "sft_q38cad_e9": 0.0003297065611605671,
+     "sft_q38cad_e10": 0.000326797385620915
+    }
+   },
+   "ended_utc": "2026-12-30T02:14:25+00:00"
+  },
+  "rl_config": {
+   "state": "done",
+   "note": "not planned (sft_only)"
+  },
+  "rl": {
+   "state": "done",
+   "note": "not planned (sft_only)"
+  },
+  "rl_extend": {
+   "state": "done",
+   "note": "not planned (sft_only)"
+  },
+  "evaluate": {
+   "state": "running",
+   "started_utc": "2026-12-30T02:14:25+00:00",
+   "error": null
+  }
+ },
+ "state": "paused",
+ "updated_utc": "2026-12-30T10:35:19+00:00",
+ "sft_groups": {
+  "q38cad": {
+   "current_steps": 1530,
+   "total_steps": 1530,
+   "epoch": 10.0,
+   "percentage": 100.0,
+   "remaining_time": "0:00:00",
+   "loss": 0.00013956200564280152,
+   "eval_loss": 0.6889549493789673,
+   "eval_at_step": 1530
+  }
+ }
+}

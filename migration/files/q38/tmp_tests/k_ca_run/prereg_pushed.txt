@@ -1,0 +1,1 @@
+2026-12-28T21:20:03Z v2.6 e3b5ee1987dba3d3af0edd5aea81216e3c152e3b = tip of claude/great-nightingale-e7b75e on GitHub (git ls-remote, read from the local machine)

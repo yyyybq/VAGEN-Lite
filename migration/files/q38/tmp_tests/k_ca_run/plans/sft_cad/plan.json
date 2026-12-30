@@ -1,0 +1,86 @@
+{
+ "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad",
+ "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad",
+ "commit": "a859e444",
+ "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+ "model_type": "qwen3_5",
+ "job_prefix": "q38-cad",
+ "sft_epochs": 10,
+ "sft_groups": {
+  "q38cad": "trajectory_train.jsonl"
+ },
+ "sft_lf_dirs": {
+  "q38cad": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad"
+ },
+ "sft_only": true,
+ "eval_sets": {
+  "val": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_val_v2",
+  "test": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2"
+ },
+ "select_by": "val",
+ "max_eval_jobs": 20,
+ "pool": "h800",
+ "eval_cards": 2,
+ "gpu_log": true,
+ "retries": 2,
+ "suspended_grace_min": 10,
+ "eval": {
+  "options": [
+   "--format-example",
+   "json_delta",
+   "--gpu-memory-utilization",
+   "0.9"
+  ],
+  "extra_sets": {
+   "accept": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_accept_reserve200",
+   "new59": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2_screened_new59"
+  },
+  "variants": [
+   {
+    "suffix": "",
+    "sets": [
+     "test",
+     "new59"
+    ],
+    "options": [
+     "--format-example",
+     "json_delta",
+     "--gpu-memory-utilization",
+     "0.9"
+    ],
+    "models": [
+     "sft_pick"
+    ]
+   },
+   {
+    "suffix": "_s4",
+    "sets": [
+     "accept"
+    ],
+    "models": [
+     "sft_pick"
+    ],
+    "options": [
+     "--samples",
+     "4",
+     "--temperature",
+     "0.8",
+     "--top-p",
+     "0.92",
+     "--entropy",
+     "--format-example",
+     "json_delta",
+     "--gpu-memory-utilization",
+     "0.9"
+    ]
+   }
+  ]
+ },
+ "note": "formal SFT, json_delta (user 2026-12-28; task book 6-8): C0's recipe on the new demos",
+ "startup_retries_separate": true,
+ "record_nodes": true,
+ "sft_pick_max_unreadable": 0.01,
+ "sft_eval_sets": [
+  "val"
+ ]
+}

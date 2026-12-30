@@ -1,0 +1,43 @@
+{
+ "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/sft",
+ "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/sft/lf_q38cad",
+ "commit": "a859e444",
+ "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+ "model_type": "qwen3_5",
+ "job_prefix": "q38-cas",
+ "sft_epochs": 1,
+ "sft_groups": {
+  "q38cad": "trajectory_train.jsonl"
+ },
+ "sft_lf_dirs": {
+  "q38cad": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/sft/lf_q38cad"
+ },
+ "sft_only": true,
+ "eval_sets": {
+  "val": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/sets/q38cas_eval_val_mini20"
+ },
+ "select_by": "val",
+ "max_eval_jobs": 20,
+ "pool": "h800",
+ "eval_cards": 2,
+ "gpu_log": true,
+ "retries": 2,
+ "suspended_grace_min": 10,
+ "eval": {
+  "options": [
+   "--format-example",
+   "json_delta",
+   "--gpu-memory-utilization",
+   "0.9"
+  ],
+  "extra_sets": {},
+  "variants": []
+ },
+ "note": "smoke: 143 trial demos (stand-in pictures), 1 epoch, the SFT chain under the cci image; the weights mean nothing",
+ "startup_retries_separate": true,
+ "record_nodes": true,
+ "sft_pick_max_unreadable": 1.0,
+ "sft_eval_sets": [
+  "val"
+ ]
+}

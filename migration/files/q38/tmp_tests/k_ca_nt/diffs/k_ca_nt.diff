@@ -1,0 +1,164 @@
+diff -ru '--exclude=__pycache__' /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_tce1s2_nt/src/downstream/n/n_env.py /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_ca_nt/src/downstream/n/n_env.py
+--- /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_tce1s2_nt/src/downstream/n/n_env.py	2026-11-09 10:29:25.000000000 +0000
++++ /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_ca_nt/src/downstream/n/n_env.py	2026-12-28 20:43:23.512801057 +0000
+@@ -48,7 +48,9 @@
+ import types
+ from pathlib import Path
+ 
+-MAIN = Path("/mnt/umm/users/yinbaiqiao/VAGEN-Lite")
++# k_ca_nt copy (2026-12-28): the upstream modules come from the branch with the continuous JSON action; the judges it
++# loads (canonical_task_metrics, families) are the main checkout's, target_visibility only gained reward variants
++MAIN = Path("/mnt/umm/users/yinbaiqiao/VAGEN-Lite-q38-ca")
+ HERE = Path(__file__).resolve().parent
+ sys.path.insert(0, str(HERE.parent / "x"))
+ 
+@@ -131,6 +133,15 @@
+     raise ValueError(action)
+ 
+ 
++def moved(pose, values):
++    """(x, y, yaw) after the displacement (forward_m, right_m, yaw_deg) seen from the pose: delta_action.displaced
++    on the base's plane (k_ca_nt copy)."""
++    x, y, yaw = pose
++    f, r, t = values
++    c, s = math.cos(yaw), math.sin(yaw)
++    return x + f * c + r * s, y + f * s - r * c, yaw + math.radians(t)
++
++
+ def pose_key(pose, grid: float = 0.05):
+     x, y, yaw = pose
+     return round(x / grid), round(y / grid), round(math.degrees(yaw) / TURN_DEG) % int(360 / TURN_DEG)
+@@ -445,6 +456,28 @@
+             return pose, hit
+         return new, None
+ 
++    def play_delta(self, pose, values, turn_units: float, units_left: float, unit_m: float, unit_deg: float):
++        """One continuous move (k_ca_nt copy): (new pose, delta_action.DeltaRun); the simulator is left at the new
++        pose.  Units, the cut at the limit and the samples (at most 5 cm / 5 degrees apart) are the upstream env's
++        own code; the collision is this environment's: the robot's body at every sample's position and heading,
++        turning in place included, and the base stops at the last free sample."""
++        import dataclasses
++
++        mode = getattr(self, "collision_mode", "robot")
++        if mode != "robot":
++            raise ValueError(f"the continuous move has no collision rule {mode!r}")
++        run = active_spatial("delta_action").run_delta(values, c2w_of(pose), turn_units, units_left, unit_m, unit_deg)
++        last, here = (0.0, 0.0, 0.0), tuple(pose)
++        for i, d in enumerate(run.path):
++            new = moved(pose, d)
++            self.set_pose(new)
++            hit = self.collision()
++            if hit is not None:
++                self.set_pose(here)
++                return here, dataclasses.replace(run, executed=last, blocked=hit, path=run.path[:i])
++            last, here = d, new
++        return here, run
++
+     # camera A
+     def _place_camera(self) -> None:
+         np, m, d = self.np, self.m, self.d
+diff -ru '--exclude=__pycache__' /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_tce1s2_nt/src/downstream/n/n_episode.py /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_ca_nt/src/downstream/n/n_episode.py
+--- /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_tce1s2_nt/src/downstream/n/n_episode.py	2026-11-09 10:29:25.000000000 +0000
++++ /mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_ca_nt/src/downstream/n/n_episode.py	2026-12-28 20:43:23.517025280 +0000
+@@ -130,6 +130,25 @@
+     return [a.name for a in parsed[:cfg.max_actions_per_step]], ""
+ 
+ 
++def delta_format(cfg) -> bool:
++    """Whether the validation config asks for the continuous JSON action (k_ca_nt copy); an unknown format name is
++    refused by the config itself (env_config checks it against prompt.FORMAT_EXAMPLES)."""
++    name = _cfg_get(cfg, "prompt_format_example", "placeholder")
++    if name not in N.active_spatial("prompt").FORMAT_EXAMPLES:
++        raise ValueError(f"unknown prompt_format_example {name!r}")
++    return N.active_spatial("delta_action").is_delta_format(name)
++
++
++def other_format(rec: dict, delta: bool, seen: list, least: int = 50) -> None:
++    """Stops the run (SystemExit, no silent zero) when most of the first answers are unreadable and written in the
++    other action format: the format switch did not match the weights (k_ca_nt copy)."""
++    marker = "<action>" if delta else "forward_m"
++    for t in rec.get("turn_log") or []:
++        seen.append(bool(t.get("parse_error")) and marker in (t.get("reply") or ""))
++    if len(seen) >= least and sum(seen) > 0.5 * len(seen):
++        raise SystemExit(f"{sum(seen)} of {len(seen)} answers are unreadable and in the other action format")
++
++
+ def turn_feedback(turn_moves, turn_blocked, moved: bool) -> str:
+     """The env's feedback (collision_feedback_detail on): blocked moves listed, else executed / no effect."""
+     if turn_blocked:
+@@ -222,6 +241,7 @@
+     turns, frames, end = [], [], "turns"
+     earlier = []
+     best_shaping = shaping(N.box_judge(item, pose))
++    delta, units = delta_format(cfg), 0.0
+     for t in range(max_turns):
+         img, _ = scene.render(pose)
+         frames.append(img)
+@@ -235,7 +255,14 @@
+             raise RuntimeError(f"server error at turn {t + 1}: {ask.error}")
+         if history:
+             earlier.append((user, reply))
+-        actions, err = parse(reply, cfg, allowed)
++        values = None
++        if delta:
++            D = N.active_spatial("delta_action")
++            answer = D.parse_answer(reply)
++            values, err = answer["delta"], answer["parse_error"]
++            actions = [] if values is None else [D.canonical(values)]
++        else:
++            actions, err = parse(reply, cfg, allowed)
+         rec = {"turn": t + 1, "reply": reply, "actions": actions, "parse_error": err, "pose_before": list(pose),
+                "prompt_tokens": getattr(ask, "prompt_tokens", None)}
+         if not actions:
+@@ -247,6 +274,25 @@
+                 break
+             continue
+         invalid = 0
++        if delta:  # one move, judged where it ends; the rules of env._play_delta_turn
++            pose, run = scene.play_delta(pose, values, float(cfg.max_actions_per_step), budget - units,
++                                         float(cfg.step_translation), float(cfg.step_rotation_deg))
++            units += run.charged
++            used_up = units >= budget - 1e-6
++            steps = budget if used_up else min(budget - 1, int(-(-(units - 1e-6) // 1)))
++            by = "" if run.blocked is None else f"blocked by {scene.owner(run.blocked)}"
++            blocked_n += run.blocked is not None
++            j = scene.judge(item, pose)
++            best_shaping = max(best_shaping, shaping(j))
++            success = bool(j["success"])
++            fb = D.delta_feedback(run, by)
++            rec.update(executed=actions, blocked=[(actions[0], by)] if by else [], pose_after=list(pose), feedback=fb,
++                       delta_run=dict(run.as_dict(), units_used=round(units, 6)))
++            turns.append(rec)
++            if success or used_up:
++                end = "success" if success else "steps"
++                break
++            continue
+         moves, blocked, start_pose = [], [], pose
+         declared_done = False
+         for a in actions:
+@@ -283,6 +329,8 @@
+     final = scene.judge(item, pose)
+     meas = {k: (list(v) if isinstance(v, tuple) else v) for k, v in N.measurements(item, final).items()}
+     out = {"instance_id": inst_id(inst), "scene_id": inst["scene_id"], "task_type": item["task_type"],
++           "action_format": str(_cfg_get(cfg, "prompt_format_example", "placeholder")),
++           **({"units_used": round(units, 6)} if delta else {}),
+            "success": success, "end": end, "turns": len(turns), "steps": steps,
+            "blocked": blocked_n, "invalid_turns": sum(1 for r in turns if not r["actions"]),
+            "max_shaping_score": best_shaping, "final_pose": list(pose),
+@@ -443,12 +491,14 @@
+         done = {inst_id(json.loads(x)) for x in (out / "episodes.jsonl").read_text().splitlines() if x.strip()}
+     todo = [i for i in load_instances(args.instances, args.limit) if inst_id(i) not in done]
+     _init(args.port, args.val_env, args.history)
+-    print(f"[n_episode] {len(todo)} episodes, prompt from {args.val_env}, history {'on' if args.history else 'off'}",
+-          flush=True)
++    delta, seen = delta_format(_W["cfg"]), []
++    print(f"[n_episode] {len(todo)} episodes, prompt from {args.val_env}, history {'on' if args.history else 'off'}, "
++          f"action format {_cfg_get(_W['cfg'], 'prompt_format_example', 'placeholder')}", flush=True)
+     with open(out / "episodes.jsonl", "a") as f:
+         for rec in run_all(todo, out, args.workers, args.timeout):
+             f.write(json.dumps(rec, default=str) + "\n")
+             f.flush()
++            other_format(rec, delta, seen)
+             print(f"[n_episode] {rec.get('instance_id')}: success={rec.get('success')} turns={rec.get('turns')} "
+                   f"({rec.get('seconds')} s) {rec.get('error', '')}", flush=True)
+     return 0

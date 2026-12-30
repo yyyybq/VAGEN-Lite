@@ -1,0 +1,169 @@
+{
+ "plan": {
+  "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cat",
+  "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cat/lf_q38cat",
+  "commit": "a859e444",
+  "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+  "model_type": "qwen3_5",
+  "job_prefix": "q38-cat",
+  "sft_epochs": 10,
+  "sft_groups": {
+   "q38cat": "trajectory_train.jsonl"
+  },
+  "sft_lf_dirs": {
+   "q38cat": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cat/lf_q38cat"
+  },
+  "sft_only": true,
+  "eval_sets": {
+   "val": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_val_v2",
+   "test": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2"
+  },
+  "select_by": "val",
+  "max_eval_jobs": 20,
+  "pool": "h800",
+  "eval_cards": 2,
+  "gpu_log": true,
+  "retries": 2,
+  "suspended_grace_min": 10,
+  "eval": {
+   "options": [
+    "--format-example",
+    "json_delta_think",
+    "--gpu-memory-utilization",
+    "0.9"
+   ],
+   "extra_sets": {
+    "accept": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_accept_reserve200",
+    "new59": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2_screened_new59"
+   },
+   "variants": [
+    {
+     "suffix": "",
+     "sets": [
+      "test",
+      "new59"
+     ],
+     "options": [
+      "--format-example",
+      "json_delta_think",
+      "--gpu-memory-utilization",
+      "0.9"
+     ],
+     "models": [
+      "sft_pick"
+     ]
+    },
+    {
+     "suffix": "_s4",
+     "sets": [
+      "accept"
+     ],
+     "models": [
+      "sft_pick"
+     ],
+     "options": [
+      "--samples",
+      "4",
+      "--temperature",
+      "0.8",
+      "--top-p",
+      "0.92",
+      "--entropy",
+      "--format-example",
+      "json_delta_think",
+      "--gpu-memory-utilization",
+      "0.9"
+     ]
+    }
+   ]
+  },
+  "note": "formal SFT, json_delta_think (user 2026-12-28; task book 6-8): C0's recipe on the new demos",
+  "startup_retries_separate": true,
+  "record_nodes": true,
+  "sft_pick_max_unreadable": 0.01,
+  "sft_eval_sets": [
+   "val"
+  ]
+ },
+ "steps": {
+  "check_code": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:45:35+00:00",
+   "error": null,
+   "ended_utc": "2026-12-29T04:45:45+00:00"
+  },
+  "render": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:45:45+00:00",
+   "error": null,
+   "note": "SFT data built elsewhere (sft_lf_dirs); nothing to render",
+   "ended_utc": "2026-12-29T04:45:45+00:00"
+  },
+  "sft_data": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:45:45+00:00",
+   "error": null,
+   "lf_dirs": {
+    "q38cat": {
+     "dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cat/lf_q38cat",
+     "epochs": 10,
+     "datasets": "trajectory_train"
+    }
+   },
+   "note": "SFT data built elsewhere (sft_lf_dirs)",
+   "ended_utc": "2026-12-29T04:45:45+00:00"
+  },
+  "sft": {
+   "state": "done",
+   "started_utc": "2026-12-29T04:45:45+00:00",
+   "error": null,
+   "ended_utc": "2026-12-29T14:15:27+00:00"
+  },
+  "sft_eval": {
+   "state": "running",
+   "started_utc": "2026-12-29T14:15:27+00:00",
+   "error": null,
+   "planned": [
+    "val__sft_q38cat_e1",
+    "val__sft_q38cat_e10",
+    "val__sft_q38cat_e2",
+    "val__sft_q38cat_e3",
+    "val__sft_q38cat_e4",
+    "val__sft_q38cat_e5",
+    "val__sft_q38cat_e6",
+    "val__sft_q38cat_e7",
+    "val__sft_q38cat_e8",
+    "val__sft_q38cat_e9"
+   ]
+  },
+  "pick_sft": {
+   "state": "pending"
+  },
+  "rl_config": {
+   "state": "pending"
+  },
+  "rl": {
+   "state": "pending"
+  },
+  "rl_extend": {
+   "state": "pending"
+  },
+  "evaluate": {
+   "state": "pending"
+  }
+ },
+ "state": "paused",
+ "updated_utc": "2026-12-30T10:30:30+00:00",
+ "sft_groups": {
+  "q38cat": {
+   "current_steps": 1530,
+   "total_steps": 1530,
+   "epoch": 10.0,
+   "percentage": 100.0,
+   "remaining_time": "0:00:00",
+   "loss": 0.00012395456433296205,
+   "eval_loss": 0.4397716224193573,
+   "eval_at_step": 1530
+  }
+ }
+}

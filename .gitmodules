@@ -1,4 +1,4 @@
 [submodule "verl"]
 	path = verl
-	url = /mnt/umm/users/yinbaiqiao/q38/git/verl.git
+	url = https://github.com/yyyybq/verl.git
 	branch = q38-p2-critic-meta

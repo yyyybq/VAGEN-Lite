@@ -1,0 +1,31 @@
+{
+ "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/cad_e1",
+ "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/cad_e1/sft_unused",
+ "commit": "a859e444",
+ "eval_only": true,
+ "model_type": "qwen3_5",
+ "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad/model/checkpoint-153",
+ "job_prefix": "q38-cas",
+ "pool": "h800",
+ "eval_cards": 2,
+ "max_eval_jobs": 8,
+ "retries": 2,
+ "suspended_grace_min": 10,
+ "eval_sets": {
+  "val": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/sets/q38cas_eval_val_v2"
+ },
+ "eval": {
+  "models": {
+   "cad_e1_early": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad/model/checkpoint-153",
+    "options": [
+     "--format-example",
+     "json_delta",
+     "--gpu-memory-utilization",
+     "0.9"
+    ]
+   }
+  }
+ },
+ "note": "early look: epoch 1 of the continuous SFT on val 413, read only for a pipeline check; the registered per-epoch evaluation stays with the formal chain"
+}

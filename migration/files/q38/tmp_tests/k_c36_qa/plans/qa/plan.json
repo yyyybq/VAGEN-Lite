@@ -1,0 +1,53 @@
+{
+ "eval_only": true,
+ "model_type": "qwen3_5",
+ "pool": "h800",
+ "eval_cards": 2,
+ "retries": 1,
+ "suspended_grace_min": 10,
+ "gpu_log": true,
+ "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-c36-qa",
+ "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-c36-qa/sft_unused",
+ "commit": "066e03ba",
+ "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-tc-rl/s20261023/rl_run_q38tcf3s3/checkpoints/global_step_150/actor/huggingface",
+ "job_prefix": "q38-c3q",
+ "max_eval_jobs": 4,
+ "eval_sets": {},
+ "eval": {
+  "models": {
+   "q38tcf3s3_150": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-tc-rl/s20261023/rl_run_q38tcf3s3/checkpoints/global_step_150/actor/huggingface",
+    "options": []
+   },
+   "q38gbv4s3_150": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-gb-rl/s20261023/rl_run_q38gbv4s3/checkpoints/global_step_150/actor/huggingface",
+    "options": []
+   },
+   "q38tcsp3s1_050": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-tcsp-rl/s20261019/rl_run_q38tcsp3s1/checkpoints/global_step_50/actor/huggingface",
+    "options": []
+   },
+   "q38tcsp3s2_050": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-tcsp-rl/s20261021/rl_run_q38tcsp3s2/checkpoints/global_step_50/actor/huggingface",
+    "options": []
+   },
+   "q38tcsp3s3_050": {
+    "model": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-tcsp-rl/s20261023/rl_run_q38tcsp3s3/checkpoints/global_step_50/actor/huggingface",
+    "options": []
+   }
+  }
+ },
+ "qa_eval": {
+  "out": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-c36-qa/qa",
+  "easi": [],
+  "probe": "/mnt/umm/users/yinbaiqiao/VAGEN-Lite-data/exps/transition_qa_20261019b/p1_probe.jsonl",
+  "models": [
+   "q38tcf3s3_150",
+   "q38gbv4s3_150",
+   "q38tcsp3s1_050",
+   "q38tcsp3s2_050",
+   "q38tcsp3s3_050"
+  ]
+ },
+ "note": "PREREG_Q38 v2.0 section 4.4 item 3.6 (report only; user 2026-12-21 用第 50 次 for 辛-稀疏). Eval-only, commit 066e03ba (qwen38-mx), pool h800, started through k_eval1214/relaunch_hi2.py (image wc-dev:cci-20261125070041, HIGH). Built from k_claimA_qa/plans/qa/plan.json (claim A item 2.6): probe 838 at 256 tokens only (item 3.6 names the probe, not P0); 辛 S3 and b3000 GRPO V4 S3 at step 150, 辛-稀疏 s1 / s2 / s3 at step 50 (no step 150: stopped at updates 76 / 69 / 92)."
+}

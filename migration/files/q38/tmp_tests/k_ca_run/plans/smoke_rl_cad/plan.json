@@ -1,0 +1,130 @@
+{
+ "tr": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/rl_cad",
+ "sft_dir": "/mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_ca/trial4_203510/lf_json_delta",
+ "commit": "a859e444",
+ "model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+ "model_type": "qwen3_5",
+ "rl_start_model": "/mnt/umm/users/yinbaiqiao/q38/models/Qwen3.8-27B",
+ "job_prefix": "q38-cas",
+ "gs_root": "/mnt/umm/users/yinbaiqiao/InteriorGS_ply",
+ "scenes_root": "/mnt/umm/users/yinbaiqiao/InteriorGS_meta",
+ "keep_text": true,
+ "sft_records": false,
+ "sft_groups": {
+  "q38cad": "trajectory_train.jsonl"
+ },
+ "sft_lf_dirs": {
+  "q38cad": "/mnt/umm/users/yinbaiqiao/q38/tmp_tests/k_ca/trial4_203510/lf_json_delta"
+ },
+ "eval_sets": {
+  "val": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca-smoke/sets/q38cas_eval_val_v2",
+  "test": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2"
+ },
+ "select_by": "val",
+ "max_eval_jobs": 20,
+ "pool": "h800",
+ "eval_cards": 2,
+ "gpu_log": true,
+ "retries": 2,
+ "startup_retries_separate": true,
+ "record_nodes": true,
+ "suspended_grace_min": 10,
+ "endpoint": 160,
+ "rl_name": "q38_cad_smoke",
+ "eval": {
+  "every": 50,
+  "options": [
+   "--format-example",
+   "json_delta",
+   "--gpu-memory-utilization",
+   "0.9"
+  ],
+  "stop_invalid": {
+   "set": "val",
+   "max": 0.1
+  },
+  "extra_sets": {
+   "new59": "/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sets/q38ca_eval_test_v2_screened_new59"
+  },
+  "variants": [
+   {
+    "suffix": "",
+    "sets": [
+     "new59"
+    ],
+    "options": [
+     "--format-example",
+     "json_delta",
+     "--gpu-memory-utilization",
+     "0.9"
+    ],
+    "models": [
+     "rl"
+    ]
+   }
+  ]
+ },
+ "rl": {
+  "standard": "v10_p1_S0",
+  "seed": 20261019,
+  "task_pool": "reserve",
+  "rows": "/mnt/umm/users/yinbaiqiao/reward_runs/tasks/rows_b3000.jsonl",
+  "exclude": "/mnt/umm/users/yinbaiqiao/VAGEN-Lite/exps/vagen_active_spatial/interiorgs_v10_r10_20261015/depth_check/depth_check_summary.json",
+  "format_example": "json_delta",
+  "guards": {
+   "kl_max": 1.0,
+   "invalid_max": 0.1,
+   "invalid_window": 10,
+   "success_drop": 0.1,
+   "drop_window": 50,
+   "start_updates": 5,
+   "host_mem_max_gb": 1600,
+   "gen_slow": {
+    "factor": 3,
+    "baseline": 10,
+    "consecutive": 3,
+    "min_s": 60
+   },
+   "entropy_window": 5,
+   "entropy_rise_max": 0.3
+  },
+  "startup": {
+   "retries": 5,
+   "stall_minutes": 40
+  },
+  "renderer_workers": 32,
+  "renderer_first": false,
+  "renderer_repack": true,
+  "renderer_when_trainer_runs": {
+   "trainer_wait_s": 21600
+  }
+ },
+ "rl_runs": {
+  "q38cadsmoke": {
+   "rl": {
+    "standard": "v10_p1_S0",
+    "seed": 20261019,
+    "guards": {
+     "kl_max": 1.0,
+     "invalid_max": 0.1,
+     "invalid_window": 10,
+     "success_drop": 0.1,
+     "drop_window": 50,
+     "start_updates": 5,
+     "host_mem_max_gb": 1600,
+     "gen_slow": {
+      "factor": 3,
+      "baseline": 10,
+      "consecutive": 3,
+      "min_s": 60
+     },
+     "entropy_window": 5,
+     "entropy_rise_max": 0.3
+    }
+   }
+  }
+ },
+ "note": "smoke: from the untrained 27B, stopped after 5 updates by stop_smoke.py (no checkpoint is saved before 50)",
+ "endpoint_race_fix": true,
+ "endpoint_race_grace_min": 15
+}
