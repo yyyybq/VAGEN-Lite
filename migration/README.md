@@ -32,8 +32,8 @@
 | 代码（两份运行副本）、verl | — | GitHub，`restore.sh` 自动取 |
 | 题集、评测已有的结果、SFT 数据和日志、示范的轨迹 | 30 MB | `archives/` |
 | 计划、启动和读数脚本 | 3.5 MB | `files/` |
-| **`checkpoint-459`** | 55 GB | **旧服务器**，只有那一份；`sha256_checkpoint-459.txt` 是核对用的 |
-| **思考版 SFT 的 10 轮权重** | 约 550 GB | **旧服务器**，只有那一份 |
+| **`checkpoint-459`** | 55 GB | 你的 Hugging Face 私有仓库 `q38-cont-action-sft-weights`（2027-01-02 传的）；`sha256_checkpoint-459.txt` 是核对用的 |
+| **思考版 SFT 的 10 轮权重** | 547 GB | 你的 Hugging Face **公开**仓库 `q38-cont-action-sft-think-weights`（2027-01-02 起传的；没传完之前轮次不全，`check.py` 会数出有几轮） |
 | 基座 Qwen3.8-27B | 53 GB | Hugging Face，公开，**必须用下面写的版本** |
 | InteriorGS 场景 | 44 GB | Hugging Face，要先在网页上同意许可 |
 | 示范的画面 | 2.5 GB | 只有重训 SFT 才要，可以重新渲染 |
@@ -61,11 +61,13 @@ bash $ROOT/VAGEN-Lite/migration/restore.sh --link        # 有 root 权限；推
 
 ```bash
 hf download Qwen/Qwen3.8-27B --revision 1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0 --local-dir $ROOT/q38/models/Qwen3.8-27B
-hf auth login                                   # InteriorGS 要登录，先在它的网页上同意许可
+hf auth login                                   # 私有仓库和 InteriorGS 都要登录；InteriorGS 先在它的网页上同意许可
 hf download spatialverse/InteriorGS --repo-type dataset --local-dir $ROOT/InteriorGS_ply
 rsync -a --exclude '*.ply' --exclude .cache $ROOT/InteriorGS_ply/ $ROOT/InteriorGS_meta/
-rsync -a --partial 旧服务器:/mnt/umm/users/yinbaiqiao/q38/runs/q38-ca/sft_cad/lf_q38cad/model/checkpoint-459 \
-  $ROOT/q38/runs/q38-ca/sft_cad/lf_q38cad/model/
+HF_USER=你的账号名
+hf download $HF_USER/q38-cont-action-sft-weights --include 'sft_cad/*' --local-dir $ROOT/q38/runs/q38-ca   # 仓库里的路径就是 q38-ca 下的路径
+# 思考版，只有第 5 节第 3 步和思考版 RL 要用，可以晚点再下：
+hf download $HF_USER/q38-cont-action-sft-think-weights --include 'sft_cat/*' --local-dir $ROOT/q38/runs/q38-ca
 ```
 
 **基座的版本不能省。** 主分支 2026-11-07 改了聊天模板，用新的会让提示词和训练时不一样。

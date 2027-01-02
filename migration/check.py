@@ -61,7 +61,7 @@ def main():
         line(True, "  its chat template is the August one", digest(tpl) == TEMPLATE, f"else: download revision {BASE_REV[:8]}, not main")
     ck = root / "q38/runs/q38-ca/sft_cad/lf_q38cad/model/checkpoint-459"
     s = shards(ck)
-    line(True, "checkpoint-459 (continuous SFT, epoch 3)", bool(s) and not s[0], f"{s[1] - len(s[0])} of {s[1]} files" if s else "copy it from the old machine")
+    line(True, "checkpoint-459 (continuous SFT, epoch 3)", bool(s) and not s[0], f"{s[1] - len(s[0])} of {s[1]} files" if s else "download it, README section 3")
     cat = root / "q38/runs/q38-ca/sft_cat/lf_q38cat/model"
     have = [n for n in range(153, 1531, 153) if (lambda x: x and not x[0])(shards(cat / f"checkpoint-{n}"))]
     line(False, "thinking SFT checkpoints", len(have) == 10, f"{len(have)} of 10")
