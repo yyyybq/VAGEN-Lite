@@ -1,6 +1,7 @@
 """What is in place on this machine and what is missing, before any job starts.  Reads only.
 
     python3 -I -B migration/check.py --root ROOT [--full]      --full: also the sha256 of checkpoint-459 (~55 GB)
+                                                               and of each thinking epoch already here (~55 GB each)
 Exit 0: the continuous-action RL can start; 1: something it needs is missing.
 """
 import argparse
@@ -97,6 +98,14 @@ def main():
         for x in (HERE / "sha256_checkpoint-459.txt").read_text().splitlines():
             h, n = x.split()[0], Path(x.split()[1]).name
             line(True, f"checkpoint-459/{n}", (ck / n).is_file() and digest(ck / n) == h)
+        epochs = {}
+        for x in (HERE / "sha256_thinking_epochs.txt").read_text().splitlines():
+            h, n = x.split()
+            epochs.setdefault(n.split("/")[0], []).append((h, n))
+        for e, files in epochs.items():
+            if (cat / e).is_dir():
+                wrong = [n for h, n in files if not ((cat / n).is_file() and digest(cat / n) == h)]
+                line(False, f"thinking {e}", not wrong, f"{len(files) - len(wrong)} of {len(files)} files" + (f"; wrong: {wrong[:3]}" if wrong else ""))
     print("the continuous-action RL can start" if not bad else f"not ready: {len(bad)} missing: " + "; ".join(bad))
     return 1 if bad else 0
 

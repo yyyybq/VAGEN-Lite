@@ -33,7 +33,7 @@
 | 题集、评测已有的结果、SFT 数据和日志、示范的轨迹 | 30 MB | `archives/` |
 | 计划、启动和读数脚本 | 3.5 MB | `files/` |
 | **`checkpoint-459`** | 55 GB | 你的 Hugging Face 私有仓库 `q38-cont-action-sft-weights`（2027-01-02 传的）；`sha256_checkpoint-459.txt` 是核对用的 |
-| **思考版 SFT 的 10 轮权重** | 547 GB | 你的 Hugging Face **公开**仓库 `q38-cont-action-sft-think-weights`（2027-01-02 起传的；没传完之前轮次不全，`check.py` 会数出有几轮） |
+| **思考版 SFT 的 10 轮权重** | 547 GB | 你的 Hugging Face **公开**仓库 `q38-cont-action-sft-think-weights`（2027-01-02 传完）；`sha256_thinking_epochs.txt` 是核对用的 |
 | 基座 Qwen3.8-27B | 53 GB | Hugging Face，公开，**必须用下面写的版本** |
 | InteriorGS 场景 | 44 GB | Hugging Face，要先在网页上同意许可 |
 | 示范的画面 | 2.5 GB | 只有重训 SFT 才要，可以重新渲染 |
@@ -83,7 +83,7 @@ bash install_render_env.sh     # 渲染服务；最后一步要显卡
 bash install_verl_env.sh       # 训练和评测，约 20 GB
 bash build_flash_attn.sh       # 要显卡，10–40 分钟
 vim $ROOT/env.sh               # 填这台机器用哪几张卡
-python3 -I -B ../check.py --root $ROOT --full
+python3 -I -B ../check.py --root $ROOT --full   # 逐文件核对两份权重；思考版只核对已经下载的轮次
 ```
 
 - **显卡：** 旧机器是 H800（80 GB）。编译参数默认给 H100 / H800；别的卡要改 `TORCH_CUDA_ARCH_LIST` 和 `FLASH_ATTN_CUDA_ARCHS`，两个脚本里有说明。
